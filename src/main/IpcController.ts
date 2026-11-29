@@ -187,7 +187,7 @@ export class IpcController {
     this.handle(IPC_CHANNELS.PLAYER_CREATE, async (_event, input: PlayerInput) => {
       const user = this.requireUser();
       const validated = this.deps.validationService.validatePlayerInput(input);
-      if (user.role === 'PLAYER' && !validated.email) {
+      if (user.role === 'PLAYER') {
         validated.email = user.email;
       }
       return this.deps.playerRepository.create(validated, user.id);
@@ -199,6 +199,9 @@ export class IpcController {
       await this.requirePlayerModifyAccess(playerId, user);
 
       const validated = this.deps.validationService.validatePlayerInput(input);
+      if (user.role === 'PLAYER') {
+        validated.email = user.email;
+      }
       const updated = await this.deps.playerRepository.update(playerId, validated);
       if (!updated) {
         throw new Error('Jogador não encontrado.');
@@ -275,6 +278,22 @@ export class IpcController {
           }
         }
 
+        const targetPlayer = await this.deps.playerRepository.findById(validated.playerId);
+        if (!targetPlayer) {
+          throw new Error('Jogador informado não encontrado.');
+        }
+
+        if (user.role === 'PLAYER' && validated.playerId !== existing.playerId) {
+          const ownsTargetPlayer = await this.deps.playerRepository.isOwnedByUser(
+            validated.playerId,
+            user.id,
+            user.email
+          );
+          if (!ownsTargetPlayer) {
+            throw new AuthError('Jogadores não podem transferir personagens para outro jogador.');
+          }
+        }
+
         const updated = await this.deps.characterRepository.update(characterId, validated);
         if (!updated) {
           throw new Error('Personagem não encontrado.');
@@ -302,10 +321,14 @@ export class IpcController {
     });
 
     this.handle(IPC_CHANNELS.CHARACTER_DELETE_ITEM, async (_event, itemId: number) => {
-      // TODO(Sprint 4 - Segurança): adicionar lookup de posse do item em CharacterRepository
-      // para permitir exclusão segura por PLAYER dono do personagem e bloquear IDOR entre campanhas.
-      this.requireDm();
+      const user = this.requireUser();
       const safeItemId = this.validatePositiveId(itemId, 'ID do item');
+      const itemContext = await this.deps.characterRepository.findItemContext(safeItemId);
+      if (!itemContext) {
+        throw new Error('Item de inventário não encontrado.');
+      }
+
+      await this.requireCharacterModifyAccess(itemContext.characterId, user);
       const deleted = await this.deps.characterRepository.deleteItem(safeItemId);
       if (!deleted) {
         throw new Error('Item de inventário não encontrado.');
@@ -777,7 +800,14 @@ export class IpcController {
       return error.message;
     }
     if (error instanceof Error) {
-      return error.message;
+      let message = error.message;
+      const secrets = [process.env.DB_PASSWORD, process.env.WHATSAPP_API_TOKEN];
+      for (const secret of secrets) {
+        if (secret && secret.length >= 4) {
+          message = message.split(secret).join('***');
+        }
+      }
+      return message;
     }
     return 'Erro interno inesperado ao processar requisição.';
   }

@@ -41,6 +41,20 @@ interface CharacterItemRow extends RowDataPacket {
   description: string;
 }
 
+export interface InventoryItemContext {
+  id: number;
+  characterId: number;
+  campaignId: number;
+  playerId: number;
+}
+
+interface InventoryItemContextRow extends RowDataPacket {
+  id: number;
+  character_id: number;
+  campaign_id: number;
+  player_id: number;
+}
+
 /**
  * Repository for managing D&D player characters and their inventory items.
  */
@@ -265,6 +279,32 @@ export class CharacterRepository extends BaseRepository {
       throw new Error('Falha ao recuperar item de inventário recém-criado.');
     }
     return this.mapItemRow(rows[0]);
+  }
+
+  public async findItemContext(itemId: number): Promise<InventoryItemContext | null> {
+    const rows = await this.db.query<InventoryItemContextRow>(
+      `SELECT
+         ci.id,
+         ci.character_id,
+         ch.campaign_id,
+         ch.player_id
+       FROM character_items ci
+       INNER JOIN characters ch ON ch.id = ci.character_id
+       WHERE ci.id = ?
+       LIMIT 1`,
+      [itemId]
+    );
+
+    if (rows.length === 0) {
+      return null;
+    }
+
+    return {
+      id: this.toNumber(rows[0].id),
+      characterId: this.toNumber(rows[0].character_id),
+      campaignId: this.toNumber(rows[0].campaign_id),
+      playerId: this.toNumber(rows[0].player_id),
+    };
   }
 
   public async deleteItem(itemId: number): Promise<boolean> {

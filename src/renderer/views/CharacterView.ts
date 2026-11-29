@@ -592,7 +592,7 @@ export class CharacterView {
           ]
         });
 
-        if (state.currentUser.role === 'DM') {
+        if (canModify) {
           const delItemBtn = DomHelper.createElement('button', {
             className: 'btn btn-outline-danger btn-sm',
             attrs: { type: 'button', title: 'Remover item' },

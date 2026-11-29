@@ -1,0 +1,355 @@
+import assert from 'assert';
+import fs from 'fs';
+import path from 'path';
+import { RowDataPacket } from 'mysql2/promise';
+import { DatabaseConnection } from '../database/DatabaseConnection';
+import { SchemaManager } from '../database/SchemaManager';
+import {
+  CampaignModel,
+  CharacterModel,
+  MonsterNpcModel,
+  PlayerModel,
+  UserModel
+} from '../models/DomainModels';
+import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
+import { ValidationError, ValidationService } from '../services/ValidationService';
+import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
+import { DndRulesHelper } from '../shared/DndRulesHelper';
+import { UserDTO } from '../shared/types';
+
+class InMemoryUserRepo implements IUserAuthRepository {
+  private readonly records: UserAuthRecord[] = [];
+  private nextId = 1;
+
+  public async findByUsernameOrEmail(identifier: string): Promise<UserAuthRecord | null> {
+    const norm = identifier.trim().toLowerCase();
+    return (
+      this.records.find(
+        (u) => u.username.toLowerCase() === norm || u.email.toLowerCase() === norm
+      ) ?? null
+    );
+  }
+
+  public async findById(id: number): Promise<UserDTO | null> {
+    const found = this.records.find((u) => u.id === id);
+    if (!found) {
+      return null;
+    }
+    const { passwordHash: _ignored, ...dto } = found;
+    return dto;
+  }
+
+  public async create(input: CreateUserAuthInput): Promise<UserDTO> {
+    const record: UserAuthRecord = {
+      id: this.nextId++,
+      username: input.username,
+      email: input.email,
+      passwordHash: input.passwordHash,
+      role: input.role,
+      createdAt: new Date().toISOString()
+    };
+    this.records.push(record);
+    const { passwordHash: _ignored, ...dto } = record;
+    return dto;
+  }
+}
+
+function testDnd5eRules(): void {
+  // Modificadores de atributo
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(1), -5);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(8), -1);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(10), 0);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(11), 0);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(15), 2);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(20), 5);
+  assert.strictEqual(DndRulesHelper.getAbilityModifier(30), 10);
+  assert.strictEqual(DndRulesHelper.formatAbilityModifier(16), '+3');
+  assert.strictEqual(DndRulesHelper.formatAbilityModifier(7), '-2');
+
+  // Bônus de proficiência (níveis 1-20)
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(1), 2);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(4), 2);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(5), 3);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(9), 4);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(13), 5);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(17), 6);
+  assert.strictEqual(DndRulesHelper.getProficiencyBonus(20), 6);
+
+  // Tabela oficial de XP -> Nível
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(0), 1);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(299), 1);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(300), 2);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(900), 3);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(2700), 4);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(6500), 5);
+  assert.strictEqual(DndRulesHelper.getLevelFromXp(355000), 20);
+  assert.strictEqual(DndRulesHelper.getNextLevelXp(1), 300);
+  assert.strictEqual(DndRulesHelper.getNextLevelXp(20), null);
+
+  // Conversor de moedas (1 PP = 10 GP, 1 GP = 2 EP = 10 SP = 100 CP)
+  const coins = DndRulesHelper.convertCoins(1, 5, 2, 10, 25);
+  assert.strictEqual(coins.totalCopper, 1725);
+  assert.strictEqual(coins.totalGold, 17.25);
+
+  console.log('[TEST OK] Regras matemáticas D&D 5e (modificadores, proficiência, XP/nível, moedas)');
+}
+
+function testDomainModels(): void {
+  const user = new UserModel({
+    id: 1,
+    username: 'elminster',
+    email: 'elminster@faerun.rpg',
+    role: 'DM',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(user.isDungeonMaster(), true);
+
+  const futureDate = new Date(Date.now() + 86_400_000).toISOString();
+  const activeCampaign = new CampaignModel({
+    id: 10,
+    userId: 1,
+    name: 'A Mina Perdida de Phandelver',
+    description: 'Aventura introdutória',
+    systemVersion: 'D&D 5e',
+    status: 'ATIVA',
+    nextSessionAt: futureDate,
+    playerCount: 4,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(activeCampaign.isUpcoming(), true);
+
+  const doneCampaign = new CampaignModel({
+    ...activeCampaign.toDTO(),
+    status: 'CONCLUIDA'
+  });
+  assert.strictEqual(doneCampaign.isUpcoming(), false);
+
+  const player = new PlayerModel({
+    id: 5,
+    userId: 1,
+    name: 'Aragorn',
+    whatsappPhone: '(41) 98877-6655',
+    email: 'aragorn@gondor.rpg',
+    notes: '',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(player.getNormalizedPhone(), '5541988776655');
+
+  const character = new CharacterModel({
+    id: 2,
+    campaignId: 10,
+    playerId: 5,
+    name: 'Thorin',
+    race: 'Anão',
+    characterClass: 'Guerreiro',
+    level: 5,
+    hpCurrent: 44,
+    hpMax: 44,
+    armorClass: 18,
+    strength: 18,
+    dexterity: 12,
+    constitution: 16,
+    intelligence: 10,
+    wisdom: 13,
+    charisma: 8,
+    xp: 6800,
+    notes: '',
+    items: [
+      { id: 1, characterId: 2, name: 'Machado de Batalha', quantity: 1, weight: 4, category: 'Arma', description: '' },
+      { id: 2, characterId: 2, name: 'Poção de Cura', quantity: 3, weight: 0.5, category: 'Poção', description: '' }
+    ],
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(character.getModifier('strength'), 4);
+  assert.strictEqual(character.getModifier('charisma'), -1);
+  assert.strictEqual(character.getProficiencyBonus(), 3);
+  assert.strictEqual(character.getExpectedLevelFromXp(), 5);
+  assert.strictEqual(character.getTotalInventoryWeight(), 5.5);
+
+  const goblin = new MonsterNpcModel({
+    id: 7,
+    campaignId: 10,
+    name: 'Goblin Chefe',
+    entityType: 'MONSTER',
+    size: 'Small',
+    creatureType: 'Humanoid',
+    alignment: 'Neutral Evil',
+    armorClass: 17,
+    hitPoints: 21,
+    hitDice: '6d6',
+    speed: '30 ft.',
+    challengeRating: '1',
+    strength: 10,
+    dexterity: 14,
+    constitution: 10,
+    intelligence: 10,
+    wisdom: 8,
+    charisma: 10,
+    actionsSummary: 'Ataque Múltiplo',
+    notes: '',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(goblin.getModifier('dexterity'), 2);
+
+  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, MonsterNpc)');
+}
+
+function testValidationSecurity(): void {
+  const validator = new ValidationService();
+
+  const validPlayer = validator.validatePlayerInput({
+    name: '  Gandalf\u0000  ',
+    whatsappPhone: '+55 (11) 99999-1111',
+    email: 'Gandalf@Valinor.com',
+    notes: 'Mago cinzento'
+  });
+  assert.strictEqual(validPlayer.name, 'Gandalf');
+  assert.strictEqual(validPlayer.email, 'gandalf@valinor.com');
+
+  assert.throws(() => validator.validateEmail('invalido@@teste'), ValidationError);
+  assert.throws(() => validator.validatePassword('123'), ValidationError);
+  assert.throws(() => validator.validatePhone('12345'), ValidationError);
+  assert.throws(
+    () =>
+      validator.validateCharacterInput({
+        campaignId: 1,
+        playerId: 1,
+        name: 'Hero',
+        race: 'Humano',
+        characterClass: 'Mago',
+        level: 25,
+        hpCurrent: 10,
+        hpMax: 10,
+        armorClass: 12,
+        strength: 10,
+        dexterity: 10,
+        constitution: 10,
+        intelligence: 10,
+        wisdom: 10,
+        charisma: 10,
+        xp: 0,
+        notes: ''
+      }),
+    ValidationError
+  );
+
+  console.log('[TEST OK] Validação e sanitização estrita de entradas (RNF04)');
+}
+
+async function testAuthAndWhatsAppSecurity(): Promise<void> {
+  const repo = new InMemoryUserRepo();
+  const auth = new AuthService(repo);
+
+  const regSession = await auth.register({
+    username: 'MestreTeste',
+    email: 'mestre@teste.com',
+    password: 'SenhaForte123',
+    role: 'DM'
+  });
+  assert.strictEqual(regSession.user.role, 'DM');
+  assert(regSession.token.length === 64);
+
+  const stored = await repo.findByUsernameOrEmail('mestre@teste.com');
+  assert(stored && stored.passwordHash !== 'SenhaForte123', 'Senha não pode ser armazenada em texto puro!');
+  assert(stored.passwordHash.startsWith('$2'), 'Hash bcrypt esperado!');
+
+  await assert.rejects(
+    () =>
+      auth.register({
+        username: 'MestreTeste',
+        email: 'outro@teste.com',
+        password: 'SenhaForte123',
+        role: 'DM'
+      }),
+    AuthError
+  );
+
+  auth.logout();
+  assert.strictEqual(auth.getCurrentUser(), null);
+  assert.throws(() => auth.requireAuthenticatedUser(), AuthError);
+
+  await assert.rejects(
+    () => auth.login({ identifier: 'mestre@teste.com', password: 'SenhaErrada' }),
+    AuthError
+  );
+
+  const loginSession = await auth.login({
+    identifier: 'MestreTeste',
+    password: 'SenhaForte123'
+  });
+  assert.strictEqual(loginSession.user.email, 'mestre@teste.com');
+
+  // WhatsApp security checks
+  const wa = new WhatsAppNotificationService();
+  wa.setSessionConfig({ provider: 'cloud_api', apiToken: 'tok_segredo_super_confidencial_9988' });
+  const masked = wa.getMaskedConfig();
+  assert(!masked.apiToken.includes('confidencial'));
+  assert(masked.apiToken.endsWith('9988'));
+
+  console.log('[TEST OK] AuthService (bcryptjs, sessão segura) e WhatsAppNotificationService');
+}
+
+function testBuildArtifactsPresence(): void {
+  const distRoot = path.resolve(__dirname, '..');
+  const requiredCompiledFiles = [
+    'main/main.js',
+    'main/MainApplication.js',
+    'main/IpcController.js',
+    'main/preload.js',
+    'renderer/index.html',
+    'renderer/styles/theme.css',
+    'renderer/app.js',
+    'shared/DndRulesHelper.js',
+    'shared/ipcChannels.js'
+  ];
+
+  for (const rel of requiredCompiledFiles) {
+    const full = path.join(distRoot, rel);
+    assert(fs.existsSync(full), `Artefato de build ausente: dist/${rel}`);
+  }
+
+  // Confirma que shared/*.js foi compilado como CommonJS para o Main Process
+  const sharedHelperJs = fs.readFileSync(path.join(distRoot, 'shared/DndRulesHelper.js'), 'utf8');
+  assert(
+    !sharedHelperJs.includes('export class DndRulesHelper'),
+    'dist/shared/DndRulesHelper.js não pode estar em formato ESM (quebraria require no Main).'
+  );
+
+  console.log('[TEST OK] Artefatos compilados Main (CommonJS) + Renderer (ESM + HTML/CSS)');
+}
+
+async function testDatabaseConnectivity(): Promise<void> {
+  const db = DatabaseConnection.getInstance();
+  try {
+    const ok = await db.testConnection();
+    assert(ok, 'Conexão MySQL remota falhou durante runAllTests.');
+    const schemaManager = new SchemaManager(db);
+    await schemaManager.initializeSchema();
+
+    const rows = await db.query<RowDataPacket>('SHOW TABLES');
+    const tables = rows.map((r) => String(Object.values(r)[0]));
+    for (const expected of schemaManager.getExpectedTableNames()) {
+      assert(tables.includes(expected), `Tabela ausente no MySQL: ${expected}`);
+    }
+    console.log('[TEST OK] Conexão MySQL remoto e integridade das 9 tabelas relacionais');
+  } finally {
+    await db.close();
+  }
+}
+
+async function runAll(): Promise<void> {
+  console.log('=== Executando Suíte Completa de Testes (Sprint 4) ===');
+  testDnd5eRules();
+  testDomainModels();
+  testValidationSecurity();
+  await testAuthAndWhatsAppSecurity();
+  testBuildArtifactsPresence();
+  await testDatabaseConnectivity();
+  console.log('=== TODOS OS TESTES PASSARAM COM SUCESSO! ===');
+}
+
+runAll().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : 'Erro desconhecido';
+  console.error('[TEST FAIL]', message);
+  process.exit(1);
+});

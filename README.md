@@ -90,9 +90,9 @@ Este projeto resolve esse problema oferecendo em um único aplicativo:
 - [x] Contratos compartilhados (`src/shared/`) e modelos de domínio POO (`src/models/`)
 - [x] Camada de banco MySQL e repositórios (`src/database/`, `src/repositories/`)
 - [x] Serviços de autenticação, validação e as 4 APIs externas (`src/services/`)
-- [ ] Camada Electron (`main`, `preload` com `contextBridge` e controladores IPC)
-- [ ] Interface visual em Bootstrap 5 + TypeScript (`src/renderer/`)
-- [ ] Testes integrados com MySQL remoto, auditoria de segurança e validação final das regras de D&D
+- [x] Camada Electron (`main`, `preload` com `contextBridge` e controladores IPC)
+- [x] Interface visual em Bootstrap 5 + TypeScript (`src/renderer/`)
+- [x] Testes integrados com MySQL remoto, auditoria de segurança e validação final das regras de D&D
 
 ---
 
@@ -110,12 +110,13 @@ Este projeto resolve esse problema oferecendo em um único aplicativo:
    ```
    > ⚠️ **Importante:** Nunca faça commit do arquivo `.env`.
 
-3. **Compilar o TypeScript (estrutura atual):**
+3. **Compilar o TypeScript (Main e Renderer):**
    ```bash
-   npm run build:main
+   npm run build
    ```
 
-4. **Executar a aplicação desktop** *(disponível após a conclusão da camada Electron e da interface Bootstrap)*:
+4. **Executar os testes e a aplicação desktop:**
    ```bash
+   npm test
    npm start
    ```
