@@ -1,0 +1,274 @@
+import type { DndDesktopBridge, SendWhatsAppReminderPayload } from '../../shared/ipcChannels';
+import type {
+  AdventureAtmosphereDTO,
+  AuthSession,
+  CampaignDTO,
+  CampaignInput,
+  CampaignPlayerDTO,
+  CharacterDTO,
+  CharacterInput,
+  CurrencyConversionDTO,
+  DndApiSearchResult,
+  DndSearchCategory,
+  InventoryItemDTO,
+  InventoryItemInput,
+  IpcResult,
+  LoginInput,
+  MonsterNpcDTO,
+  MonsterNpcInput,
+  NotificationLogDTO,
+  PlayerDTO,
+  PlayerInput,
+  RegisterInput,
+  SessionDTO,
+  SessionInput,
+  TranslationResult,
+  UserDTO,
+  WhatsAppConfig,
+  WhatsAppSendResult
+} from '../../shared/types';
+
+declare global {
+  interface Window {
+    dndApi: DndDesktopBridge;
+  }
+}
+
+/**
+ * Cliente tipado para comunicação segura com o processo principal via window.dndApi.
+ */
+export class ApiClient {
+  private get bridge(): DndDesktopBridge {
+    if (!window.dndApi) {
+      throw new Error('Ponte IPC window.dndApi indisponível.');
+    }
+    return window.dndApi;
+  }
+
+  private unwrap<T>(result: IpcResult<T>, fallbackMessage: string): T {
+    if (!result.success) {
+      throw new Error(result.error || fallbackMessage);
+    }
+    return result.data as T;
+  }
+
+  // Auth
+  public async login(input: LoginInput): Promise<AuthSession> {
+    return this.unwrap(await this.bridge.auth.login(input), 'Falha ao realizar login.');
+  }
+
+  public async register(input: RegisterInput): Promise<AuthSession> {
+    return this.unwrap(await this.bridge.auth.register(input), 'Falha ao cadastrar usuário.');
+  }
+
+  public async logout(): Promise<void> {
+    this.unwrap(await this.bridge.auth.logout(), 'Falha ao encerrar sessão.');
+  }
+
+  public async getCurrentUser(): Promise<UserDTO | null> {
+    return this.unwrap(await this.bridge.auth.getCurrentUser(), 'Falha ao verificar sessão.');
+  }
+
+  // Campaigns
+  public async listCampaigns(): Promise<CampaignDTO[]> {
+    return this.unwrap(await this.bridge.campaigns.list(), 'Falha ao listar campanhas.');
+  }
+
+  public async createCampaign(input: CampaignInput): Promise<CampaignDTO> {
+    return this.unwrap(await this.bridge.campaigns.create(input), 'Falha ao criar campanha.');
+  }
+
+  public async updateCampaign(id: number, input: CampaignInput): Promise<CampaignDTO> {
+    return this.unwrap(await this.bridge.campaigns.update(id, input), 'Falha ao atualizar campanha.');
+  }
+
+  public async deleteCampaign(id: number): Promise<void> {
+    this.unwrap(await this.bridge.campaigns.remove(id), 'Falha ao excluir campanha.');
+  }
+
+  public async listCampaignPlayers(campaignId: number): Promise<CampaignPlayerDTO[]> {
+    return this.unwrap(
+      await this.bridge.campaigns.listPlayers(campaignId),
+      'Falha ao listar jogadores da campanha.'
+    );
+  }
+
+  public async linkPlayerToCampaign(campaignId: number, playerId: number): Promise<void> {
+    this.unwrap(
+      await this.bridge.campaigns.linkPlayer(campaignId, playerId),
+      'Falha ao vincular jogador.'
+    );
+  }
+
+  public async unlinkPlayerFromCampaign(campaignId: number, playerId: number): Promise<void> {
+    this.unwrap(
+      await this.bridge.campaigns.unlinkPlayer(campaignId, playerId),
+      'Falha ao desvincular jogador.'
+    );
+  }
+
+  // Players
+  public async listPlayers(): Promise<PlayerDTO[]> {
+    return this.unwrap(await this.bridge.players.list(), 'Falha ao listar jogadores.');
+  }
+
+  public async createPlayer(input: PlayerInput): Promise<PlayerDTO> {
+    return this.unwrap(await this.bridge.players.create(input), 'Falha ao criar jogador.');
+  }
+
+  public async updatePlayer(id: number, input: PlayerInput): Promise<PlayerDTO> {
+    return this.unwrap(await this.bridge.players.update(id, input), 'Falha ao atualizar jogador.');
+  }
+
+  public async deletePlayer(id: number): Promise<void> {
+    this.unwrap(await this.bridge.players.remove(id), 'Falha ao excluir jogador.');
+  }
+
+  // Characters & Inventory
+  public async listCharactersByCampaign(campaignId: number): Promise<CharacterDTO[]> {
+    return this.unwrap(
+      await this.bridge.characters.listByCampaign(campaignId),
+      'Falha ao listar personagens.'
+    );
+  }
+
+  public async getCharacter(id: number): Promise<CharacterDTO> {
+    return this.unwrap(await this.bridge.characters.get(id), 'Falha ao carregar ficha.');
+  }
+
+  public async createCharacter(input: CharacterInput): Promise<CharacterDTO> {
+    return this.unwrap(await this.bridge.characters.create(input), 'Falha ao criar personagem.');
+  }
+
+  public async updateCharacter(id: number, input: CharacterInput): Promise<CharacterDTO> {
+    return this.unwrap(
+      await this.bridge.characters.update(id, input),
+      'Falha ao atualizar personagem.'
+    );
+  }
+
+  public async deleteCharacter(id: number): Promise<void> {
+    this.unwrap(await this.bridge.characters.remove(id), 'Falha ao excluir personagem.');
+  }
+
+  public async addInventoryItem(input: InventoryItemInput): Promise<InventoryItemDTO> {
+    return this.unwrap(await this.bridge.characters.addItem(input), 'Falha ao adicionar item.');
+  }
+
+  public async deleteInventoryItem(itemId: number): Promise<void> {
+    this.unwrap(await this.bridge.characters.deleteItem(itemId), 'Falha ao remover item.');
+  }
+
+  // Sessions
+  public async listSessionsByCampaign(campaignId: number): Promise<SessionDTO[]> {
+    return this.unwrap(
+      await this.bridge.sessions.listByCampaign(campaignId),
+      'Falha ao listar sessões.'
+    );
+  }
+
+  public async createSession(input: SessionInput): Promise<SessionDTO> {
+    return this.unwrap(await this.bridge.sessions.create(input), 'Falha ao registrar sessão.');
+  }
+
+  public async updateSession(id: number, input: SessionInput): Promise<SessionDTO> {
+    return this.unwrap(await this.bridge.sessions.update(id, input), 'Falha ao atualizar sessão.');
+  }
+
+  public async deleteSession(id: number): Promise<void> {
+    this.unwrap(await this.bridge.sessions.remove(id), 'Falha ao excluir sessão.');
+  }
+
+  // Monsters & NPCs
+  public async listMonstersByCampaign(campaignId: number): Promise<MonsterNpcDTO[]> {
+    return this.unwrap(
+      await this.bridge.monsters.listByCampaign(campaignId),
+      'Falha ao listar monstros/NPCs.'
+    );
+  }
+
+  public async createMonster(input: MonsterNpcInput): Promise<MonsterNpcDTO> {
+    return this.unwrap(await this.bridge.monsters.create(input), 'Falha ao cadastrar monstro/NPC.');
+  }
+
+  public async updateMonster(id: number, input: MonsterNpcInput): Promise<MonsterNpcDTO> {
+    return this.unwrap(
+      await this.bridge.monsters.update(id, input),
+      'Falha ao atualizar monstro/NPC.'
+    );
+  }
+
+  public async deleteMonster(id: number): Promise<void> {
+    this.unwrap(await this.bridge.monsters.remove(id), 'Falha ao excluir monstro/NPC.');
+  }
+
+  // External APIs & System
+  public async searchDnd(category: DndSearchCategory, query: string): Promise<DndApiSearchResult[]> {
+    return this.unwrap(await this.bridge.apis.searchDnd(category, query), 'Falha na busca D&D 5e.');
+  }
+
+  public async getDndDetail(category: DndSearchCategory, index: string): Promise<DndApiSearchResult> {
+    return this.unwrap(
+      await this.bridge.apis.getDndDetail(category, index),
+      'Falha ao obter detalhes D&D 5e.'
+    );
+  }
+
+  public async translateEnToPt(text: string): Promise<TranslationResult> {
+    return this.unwrap(await this.bridge.apis.translateEnToPt(text), 'Falha na tradução.');
+  }
+
+  public async getWhatsAppConfig(): Promise<WhatsAppConfig> {
+    return this.unwrap(
+      await this.bridge.apis.getWhatsAppConfig(),
+      'Falha ao carregar configuração WhatsApp.'
+    );
+  }
+
+  public async setWhatsAppConfig(config: Partial<WhatsAppConfig>): Promise<WhatsAppConfig> {
+    return this.unwrap(
+      await this.bridge.apis.setWhatsAppConfig(config),
+      'Falha ao salvar configuração WhatsApp.'
+    );
+  }
+
+  public async sendWhatsAppReminder(
+    payload: SendWhatsAppReminderPayload
+  ): Promise<WhatsAppSendResult[]> {
+    return this.unwrap(
+      await this.bridge.apis.sendWhatsAppReminder(payload),
+      'Falha ao enviar lembretes WhatsApp.'
+    );
+  }
+
+  public async listWhatsAppLogs(campaignId: number): Promise<NotificationLogDTO[]> {
+    return this.unwrap(
+      await this.bridge.apis.listWhatsAppLogs(campaignId),
+      'Falha ao listar logs de notificação.'
+    );
+  }
+
+  public async getAtmosphere(cityName: string): Promise<AdventureAtmosphereDTO> {
+    return this.unwrap(
+      await this.bridge.apis.getAtmosphere(cityName),
+      'Falha ao consultar clima da aventura.'
+    );
+  }
+
+  public async convertCoins(
+    pp: number,
+    gp: number,
+    ep: number,
+    sp: number,
+    cp: number
+  ): Promise<CurrencyConversionDTO> {
+    return this.unwrap(
+      await this.bridge.apis.convertCoins(pp, gp, ep, sp, cp),
+      'Falha ao converter moedas.'
+    );
+  }
+
+  public async openExternalWhatsApp(url: string): Promise<void> {
+    this.unwrap(await this.bridge.system.openExternalWhatsApp(url), 'Falha ao abrir link wa.me.');
+  }
+}

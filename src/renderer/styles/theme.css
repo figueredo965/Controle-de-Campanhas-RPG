@@ -1,0 +1,134 @@
+:root {
+  --rpg-bg: #0f1218;
+  --rpg-surface: #171c26;
+  --rpg-surface-alt: #1e2533;
+  --rpg-border: #2c3548;
+  --rpg-gold: #eab308;
+  --rpg-crimson: #dc2626;
+}
+
+.rpg-body {
+  background-color: var(--rpg-bg);
+  color: #e2e8f0;
+  min-height: 100vh;
+}
+
+.auth-shell {
+  min-height: 100vh;
+  background: radial-gradient(circle at top, #1f2937 0%, var(--rpg-bg) 68%);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+}
+
+.brand-crest {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: rgba(234, 179, 8, 0.12);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.text-gold {
+  color: var(--rpg-gold);
+}
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.rpg-sidebar {
+  width: 270px;
+  min-width: 270px;
+  background-color: var(--rpg-surface);
+  border-right: 1px solid var(--rpg-border);
+}
+
+.rpg-sidebar .nav-link {
+  color: #cbd5e1;
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.93rem;
+}
+
+.rpg-sidebar .nav-link:hover {
+  background-color: var(--rpg-surface-alt);
+  color: #ffffff;
+}
+
+.rpg-sidebar .nav-link.active {
+  background-color: rgba(234, 179, 8, 0.16);
+  color: var(--rpg-gold);
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  font-weight: 600;
+}
+
+.rpg-main {
+  flex: 1;
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.rpg-card {
+  background-color: var(--rpg-surface);
+  border: 1px solid var(--rpg-border);
+  border-radius: 0.75rem;
+}
+
+.rpg-subcard {
+  background-color: var(--rpg-surface-alt);
+  border: 1px solid var(--rpg-border);
+  border-radius: 0.65rem;
+}
+
+.ability-box {
+  background-color: var(--rpg-bg);
+  border: 1px solid var(--rpg-border);
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.35rem;
+  text-align: center;
+}
+
+.ability-box .ability-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.ability-box .ability-mod {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--rpg-gold);
+}
+
+.ability-box .ability-score {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+}
+
+.rpg-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.875rem;
+  margin-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .rpg-sidebar {
+    width: 100%;
+    min-width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--rpg-border);
+  }
+}
