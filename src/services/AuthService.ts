@@ -8,18 +8,20 @@ export interface UserAuthRecord extends UserDTO {
   passwordHash: string;
 }
 
+export interface CreateUserAuthInput {
+  username: string;
+  email: string;
+  passwordHash: string;
+  role: UserRole;
+}
+
 /**
  * Contrato de repositório necessário para autenticação (baixo acoplamento via DI).
  */
 export interface IUserAuthRepository {
   findByUsernameOrEmail(identifier: string): Promise<UserAuthRecord | null>;
   findById(id: number): Promise<UserDTO | UserAuthRecord | null>;
-  create(
-    username: string,
-    email: string,
-    passwordHash: string,
-    role: UserRole
-  ): Promise<UserDTO | UserAuthRecord>;
+  create(input: CreateUserAuthInput): Promise<UserDTO | UserAuthRecord>;
 }
 
 /**
@@ -66,12 +68,12 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(validated.password, AuthService.SALT_ROUNDS);
-    const createdUser = await this.userRepository.create(
-      validated.username,
-      validated.email,
+    const createdUser = await this.userRepository.create({
+      username: validated.username,
+      email: validated.email,
       passwordHash,
-      validated.role
-    );
+      role: validated.role
+    });
 
     const safeUser = new UserModel(createdUser).toDTO();
     return this.establishSession(safeUser);

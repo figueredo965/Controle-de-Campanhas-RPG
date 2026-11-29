@@ -4,10 +4,10 @@
   "description": "Sistema desktop de controle de campanhas de D&D em Electron, TypeScript, POO, Bootstrap e MySQL",
   "main": "dist/main/main.js",
   "scripts": {
-    "build:main": "tsc -p tsconfig.json",
-    "build:renderer": "tsc -p tsconfig.renderer.json",
+    "build:main": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "build:renderer": "node node_modules/typescript/bin/tsc -p tsconfig.renderer.json",
     "build": "npm run build:main && npm run build:renderer",
-    "start": "npm run build && electron dist/main/main.js",
+    "start": "npm run build && node node_modules/electron/cli.js dist/main/main.js",
     "test:db": "npm run build:main && node dist/tests/dbCheck.js",
     "test": "npm run build && node dist/tests/runAllTests.js"
   },

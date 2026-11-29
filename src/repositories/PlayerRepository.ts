@@ -72,6 +72,68 @@ export class PlayerRepository extends BaseRepository {
     return rows.map((row) => this.mapPlayerRow(row));
   }
 
+  /**
+   * Lists players associated with a PLAYER user (own player profile by user_id or email)
+   * and teammates in campaigns the player belongs to.
+   */
+  public async findAllForPlayerUser(
+    userId: number,
+    userEmail = ''
+  ): Promise<PlayerDTO[]> {
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const rows = await this.db.query<PlayerRow>(
+      `SELECT DISTINCT
+         p.id,
+         p.user_id,
+         p.name,
+         p.whatsapp_phone,
+         p.email,
+         p.notes,
+         p.created_at
+       FROM players p
+       LEFT JOIN campaign_players cp ON cp.player_id = p.id AND cp.is_active = TRUE
+       WHERE p.user_id = ?
+          OR (? <> '' AND LOWER(p.email) = ?)
+          OR cp.campaign_id IN (
+            SELECT cp_me.campaign_id
+            FROM campaign_players cp_me
+            INNER JOIN players p_me ON p_me.id = cp_me.player_id
+            WHERE cp_me.is_active = TRUE
+              AND (
+                p_me.user_id = ?
+                OR (? <> '' AND LOWER(p_me.email) = ?)
+              )
+          )
+       ORDER BY p.name ASC, p.id ASC`,
+      [userId, normalizedEmail, normalizedEmail, userId, normalizedEmail, normalizedEmail]
+    );
+
+    return rows.map((row) => this.mapPlayerRow(row));
+  }
+
+  /**
+   * Verifies whether a player record belongs to the authenticated user (owner or matching email).
+   */
+  public async isOwnedByUser(
+    playerId: number,
+    userId: number,
+    userEmail = ''
+  ): Promise<boolean> {
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const rows = await this.db.query<RowDataPacket>(
+      `SELECT id
+       FROM players
+       WHERE id = ?
+         AND (
+           user_id = ?
+           OR (? <> '' AND LOWER(email) = ?)
+         )
+       LIMIT 1`,
+      [playerId, userId, normalizedEmail, normalizedEmail]
+    );
+    return rows.length > 0;
+  }
+
   public async findById(id: number): Promise<PlayerDTO | null> {
     const rows = await this.db.query<PlayerRow>(
       `SELECT id, user_id, name, whatsapp_phone, email, notes, created_at

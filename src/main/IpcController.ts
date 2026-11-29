@@ -1,0 +1,784 @@
+import { ipcMain, IpcMainInvokeEvent, shell } from 'electron';
+import { CampaignRepository } from '../repositories/CampaignRepository';
+import { CharacterRepository } from '../repositories/CharacterRepository';
+import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
+import { NotificationLogRepository } from '../repositories/NotificationLogRepository';
+import { PlayerRepository } from '../repositories/PlayerRepository';
+import { SessionRepository } from '../repositories/SessionRepository';
+import { AuthError, AuthService } from '../services/AuthService';
+import { DndRulesApiService } from '../services/DndRulesApiService';
+import { TranslationApiService } from '../services/TranslationApiService';
+import { UtilityApiService } from '../services/UtilityApiService';
+import { ValidationError, ValidationService } from '../services/ValidationService';
+import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
+import { IPC_CHANNELS, SendWhatsAppReminderPayload } from '../shared/ipcChannels';
+import {
+  CampaignDTO,
+  CampaignInput,
+  CharacterDTO,
+  CharacterInput,
+  DndSearchCategory,
+  InventoryItemInput,
+  IpcResult,
+  LoginInput,
+  MonsterNpcInput,
+  PlayerInput,
+  RegisterInput,
+  SessionInput,
+  UserDTO,
+  WhatsAppConfig,
+  WhatsAppSendResult
+} from '../shared/types';
+
+export interface IpcControllerDependencies {
+  authService: AuthService;
+  validationService: ValidationService;
+  campaignRepository: CampaignRepository;
+  playerRepository: PlayerRepository;
+  characterRepository: CharacterRepository;
+  sessionRepository: SessionRepository;
+  monsterNpcRepository: MonsterNpcRepository;
+  notificationLogRepository: NotificationLogRepository;
+  dndRulesApiService: DndRulesApiService;
+  translationApiService: TranslationApiService;
+  whatsAppNotificationService: WhatsAppNotificationService;
+  utilityApiService: UtilityApiService;
+}
+
+/**
+ * Controlador POO central dos handlers IPC no processo principal do Electron.
+ * Aplica autenticação, controle de acesso por perfil/dono e validação estrita de entradas.
+ */
+export class IpcController {
+  private readonly deps: IpcControllerDependencies;
+  private registered = false;
+
+  constructor(deps: IpcControllerDependencies) {
+    this.deps = deps;
+  }
+
+  public registerHandlers(): void {
+    if (this.registered) {
+      return;
+    }
+    this.registered = true;
+
+    this.registerAuthHandlers();
+    this.registerCampaignHandlers();
+    this.registerPlayerHandlers();
+    this.registerCharacterHandlers();
+    this.registerSessionHandlers();
+    this.registerMonsterHandlers();
+    this.registerApiHandlers();
+    this.registerSystemHandlers();
+  }
+
+  public disposeHandlers(): void {
+    if (!this.registered) {
+      return;
+    }
+    for (const channel of Object.values(IPC_CHANNELS)) {
+      ipcMain.removeHandler(channel);
+    }
+    this.registered = false;
+  }
+
+  private registerAuthHandlers(): void {
+    this.handle(IPC_CHANNELS.AUTH_LOGIN, async (_event, input: LoginInput) => {
+      return this.deps.authService.login(input);
+    });
+
+    this.handle(IPC_CHANNELS.AUTH_REGISTER, async (_event, input: RegisterInput) => {
+      return this.deps.authService.register(input);
+    });
+
+    this.handle(IPC_CHANNELS.AUTH_LOGOUT, async () => {
+      this.deps.authService.logout();
+    });
+
+    this.handle(IPC_CHANNELS.AUTH_CURRENT_USER, async () => {
+      return this.deps.authService.getCurrentUser();
+    });
+  }
+
+  private registerCampaignHandlers(): void {
+    this.handle(IPC_CHANNELS.CAMPAIGN_LIST, async () => {
+      const user = this.requireUser();
+      return this.deps.campaignRepository.findAllForUser(user.id, user.role, user.email);
+    });
+
+    this.handle(IPC_CHANNELS.CAMPAIGN_CREATE, async (_event, input: CampaignInput) => {
+      const user = this.requireDm();
+      const validated = this.deps.validationService.validateCampaignInput(input);
+      return this.deps.campaignRepository.create(user.id, validated);
+    });
+
+    this.handle(
+      IPC_CHANNELS.CAMPAIGN_UPDATE,
+      async (_event, id: number, input: CampaignInput) => {
+        const user = this.requireDm();
+        const campaignId = this.validatePositiveId(id, 'ID da campanha');
+        await this.requireCampaignOwner(campaignId, user.id);
+
+        const validated = this.deps.validationService.validateCampaignInput(input);
+        const updated = await this.deps.campaignRepository.update(campaignId, validated);
+        if (!updated) {
+          throw new Error('Campanha não encontrada.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.CAMPAIGN_DELETE, async (_event, id: number) => {
+      const user = this.requireDm();
+      const campaignId = this.validatePositiveId(id, 'ID da campanha');
+      await this.requireCampaignOwner(campaignId, user.id);
+
+      const deleted = await this.deps.campaignRepository.delete(campaignId);
+      if (!deleted) {
+        throw new Error('Campanha não encontrada para exclusão.');
+      }
+    });
+
+    this.handle(IPC_CHANNELS.CAMPAIGN_PLAYERS_LIST, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.playerRepository.listByCampaign(safeCampaignId);
+    });
+
+    this.handle(
+      IPC_CHANNELS.CAMPAIGN_PLAYER_LINK,
+      async (_event, campaignId: number, playerId: number) => {
+        const user = this.requireDm();
+        const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+        const safePlayerId = this.validatePositiveId(playerId, 'ID do jogador');
+        await this.requireCampaignOwner(safeCampaignId, user.id);
+
+        const player = await this.deps.playerRepository.findById(safePlayerId);
+        if (!player) {
+          throw new Error('Jogador não encontrado.');
+        }
+        await this.deps.playerRepository.linkToCampaign(safeCampaignId, safePlayerId, true);
+      }
+    );
+
+    this.handle(
+      IPC_CHANNELS.CAMPAIGN_PLAYER_UNLINK,
+      async (_event, campaignId: number, playerId: number) => {
+        const user = this.requireDm();
+        const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+        const safePlayerId = this.validatePositiveId(playerId, 'ID do jogador');
+        await this.requireCampaignOwner(safeCampaignId, user.id);
+        await this.deps.playerRepository.unlinkFromCampaign(safeCampaignId, safePlayerId);
+      }
+    );
+  }
+
+  private registerPlayerHandlers(): void {
+    this.handle(IPC_CHANNELS.PLAYER_LIST, async () => {
+      const user = this.requireUser();
+      if (user.role === 'DM') {
+        return this.deps.playerRepository.findAll(user.id);
+      }
+      return this.deps.playerRepository.findAllForPlayerUser(user.id, user.email);
+    });
+
+    this.handle(IPC_CHANNELS.PLAYER_CREATE, async (_event, input: PlayerInput) => {
+      const user = this.requireUser();
+      const validated = this.deps.validationService.validatePlayerInput(input);
+      if (user.role === 'PLAYER' && !validated.email) {
+        validated.email = user.email;
+      }
+      return this.deps.playerRepository.create(validated, user.id);
+    });
+
+    this.handle(IPC_CHANNELS.PLAYER_UPDATE, async (_event, id: number, input: PlayerInput) => {
+      const user = this.requireUser();
+      const playerId = this.validatePositiveId(id, 'ID do jogador');
+      await this.requirePlayerModifyAccess(playerId, user);
+
+      const validated = this.deps.validationService.validatePlayerInput(input);
+      const updated = await this.deps.playerRepository.update(playerId, validated);
+      if (!updated) {
+        throw new Error('Jogador não encontrado.');
+      }
+      return updated;
+    });
+
+    this.handle(IPC_CHANNELS.PLAYER_DELETE, async (_event, id: number) => {
+      const user = this.requireDm();
+      const playerId = this.validatePositiveId(id, 'ID do jogador');
+      await this.requirePlayerModifyAccess(playerId, user);
+
+      const deleted = await this.deps.playerRepository.delete(playerId);
+      if (!deleted) {
+        throw new Error('Jogador não encontrado para exclusão.');
+      }
+    });
+  }
+
+  private registerCharacterHandlers(): void {
+    this.handle(IPC_CHANNELS.CHARACTER_LIST_BY_CAMPAIGN, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.characterRepository.findByCampaign(safeCampaignId);
+    });
+
+    this.handle(IPC_CHANNELS.CHARACTER_GET, async (_event, id: number) => {
+      const user = this.requireUser();
+      const characterId = this.validatePositiveId(id, 'ID do personagem');
+      const character = await this.requireCharacterReadAccess(characterId, user);
+      return character;
+    });
+
+    this.handle(IPC_CHANNELS.CHARACTER_CREATE, async (_event, input: CharacterInput) => {
+      const user = this.requireUser();
+      const validated = this.deps.validationService.validateCharacterInput(input);
+
+      if (user.role === 'DM') {
+        await this.requireCampaignOwner(validated.campaignId, user.id);
+      } else {
+        await this.requireCampaignReadAccess(validated.campaignId, user);
+        const ownsPlayer = await this.deps.playerRepository.isOwnedByUser(
+          validated.playerId,
+          user.id,
+          user.email
+        );
+        if (!ownsPlayer) {
+          throw new AuthError('Jogadores só podem criar personagens para o próprio perfil.');
+        }
+      }
+
+      const player = await this.deps.playerRepository.findById(validated.playerId);
+      if (!player) {
+        throw new Error('Jogador informado não encontrado.');
+      }
+
+      return this.deps.characterRepository.create(validated);
+    });
+
+    this.handle(
+      IPC_CHANNELS.CHARACTER_UPDATE,
+      async (_event, id: number, input: CharacterInput) => {
+        const user = this.requireUser();
+        const characterId = this.validatePositiveId(id, 'ID do personagem');
+        const existing = await this.requireCharacterModifyAccess(characterId, user);
+
+        const validated = this.deps.validationService.validateCharacterInput(input);
+        if (validated.campaignId !== existing.campaignId) {
+          if (user.role === 'DM') {
+            await this.requireCampaignOwner(validated.campaignId, user.id);
+          } else {
+            throw new AuthError('Jogadores não podem mover personagens para outra campanha.');
+          }
+        }
+
+        const updated = await this.deps.characterRepository.update(characterId, validated);
+        if (!updated) {
+          throw new Error('Personagem não encontrado.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.CHARACTER_DELETE, async (_event, id: number) => {
+      const user = this.requireUser();
+      const characterId = this.validatePositiveId(id, 'ID do personagem');
+      await this.requireCharacterModifyAccess(characterId, user);
+
+      const deleted = await this.deps.characterRepository.delete(characterId);
+      if (!deleted) {
+        throw new Error('Personagem não encontrado para exclusão.');
+      }
+    });
+
+    this.handle(IPC_CHANNELS.CHARACTER_ADD_ITEM, async (_event, input: InventoryItemInput) => {
+      const user = this.requireUser();
+      const validated = this.deps.validationService.validateInventoryItemInput(input);
+      await this.requireCharacterModifyAccess(validated.characterId, user);
+      return this.deps.characterRepository.addItem(validated);
+    });
+
+    this.handle(IPC_CHANNELS.CHARACTER_DELETE_ITEM, async (_event, itemId: number) => {
+      // TODO(Sprint 4 - Segurança): adicionar lookup de posse do item em CharacterRepository
+      // para permitir exclusão segura por PLAYER dono do personagem e bloquear IDOR entre campanhas.
+      this.requireDm();
+      const safeItemId = this.validatePositiveId(itemId, 'ID do item');
+      const deleted = await this.deps.characterRepository.deleteItem(safeItemId);
+      if (!deleted) {
+        throw new Error('Item de inventário não encontrado.');
+      }
+    });
+  }
+
+  private registerSessionHandlers(): void {
+    this.handle(IPC_CHANNELS.SESSION_LIST_BY_CAMPAIGN, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.sessionRepository.findByCampaign(safeCampaignId);
+    });
+
+    this.handle(IPC_CHANNELS.SESSION_CREATE, async (_event, input: SessionInput) => {
+      const user = this.requireDm();
+      const validated = this.deps.validationService.validateSessionInput(input);
+      await this.requireCampaignOwner(validated.campaignId, user.id);
+
+      const created = await this.deps.sessionRepository.create(validated);
+
+      if (validated.applyXpToCharacters && validated.xpDistributed > 0) {
+        await this.deps.characterRepository.addXpToCampaignCharacters(
+          validated.campaignId,
+          validated.xpDistributed
+        );
+      }
+
+      if (validated.nextSessionDate) {
+        await this.deps.campaignRepository.updateNextSession(
+          validated.campaignId,
+          validated.nextSessionDate
+        );
+      }
+
+      return created;
+    });
+
+    this.handle(
+      IPC_CHANNELS.SESSION_UPDATE,
+      async (_event, id: number, input: SessionInput) => {
+        const user = this.requireDm();
+        const sessionId = this.validatePositiveId(id, 'ID da sessão');
+        const existing = await this.deps.sessionRepository.findById(sessionId);
+        if (!existing) {
+          throw new Error('Sessão não encontrada.');
+        }
+        await this.requireCampaignOwner(existing.campaignId, user.id);
+
+        const validated = this.deps.validationService.validateSessionInput(input);
+        if (validated.campaignId !== existing.campaignId) {
+          await this.requireCampaignOwner(validated.campaignId, user.id);
+        }
+
+        const updated = await this.deps.sessionRepository.update(sessionId, validated);
+        if (!updated) {
+          throw new Error('Falha ao atualizar sessão.');
+        }
+
+        if (validated.nextSessionDate !== undefined) {
+          await this.deps.campaignRepository.updateNextSession(
+            validated.campaignId,
+            validated.nextSessionDate
+          );
+        }
+
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.SESSION_DELETE, async (_event, id: number) => {
+      const user = this.requireDm();
+      const sessionId = this.validatePositiveId(id, 'ID da sessão');
+      const existing = await this.deps.sessionRepository.findById(sessionId);
+      if (!existing) {
+        throw new Error('Sessão não encontrada.');
+      }
+      await this.requireCampaignOwner(existing.campaignId, user.id);
+
+      const deleted = await this.deps.sessionRepository.delete(sessionId);
+      if (!deleted) {
+        throw new Error('Sessão não encontrada para exclusão.');
+      }
+    });
+  }
+
+  private registerMonsterHandlers(): void {
+    this.handle(IPC_CHANNELS.MONSTER_LIST_BY_CAMPAIGN, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.monsterNpcRepository.findByCampaign(safeCampaignId);
+    });
+
+    this.handle(IPC_CHANNELS.MONSTER_CREATE, async (_event, input: MonsterNpcInput) => {
+      const user = this.requireDm();
+      const validated = this.deps.validationService.validateMonsterNpcInput(input);
+      await this.requireCampaignOwner(validated.campaignId, user.id);
+      return this.deps.monsterNpcRepository.create(validated);
+    });
+
+    this.handle(
+      IPC_CHANNELS.MONSTER_UPDATE,
+      async (_event, id: number, input: MonsterNpcInput) => {
+        const user = this.requireDm();
+        const monsterId = this.validatePositiveId(id, 'ID do monstro/NPC');
+        const existing = await this.deps.monsterNpcRepository.findById(monsterId);
+        if (!existing) {
+          throw new Error('Monstro ou NPC não encontrado.');
+        }
+        await this.requireCampaignOwner(existing.campaignId, user.id);
+
+        const validated = this.deps.validationService.validateMonsterNpcInput(input);
+        if (validated.campaignId !== existing.campaignId) {
+          await this.requireCampaignOwner(validated.campaignId, user.id);
+        }
+
+        const updated = await this.deps.monsterNpcRepository.update(monsterId, validated);
+        if (!updated) {
+          throw new Error('Falha ao atualizar monstro/NPC.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.MONSTER_DELETE, async (_event, id: number) => {
+      const user = this.requireDm();
+      const monsterId = this.validatePositiveId(id, 'ID do monstro/NPC');
+      const existing = await this.deps.monsterNpcRepository.findById(monsterId);
+      if (!existing) {
+        throw new Error('Monstro ou NPC não encontrado.');
+      }
+      await this.requireCampaignOwner(existing.campaignId, user.id);
+
+      const deleted = await this.deps.monsterNpcRepository.delete(monsterId);
+      if (!deleted) {
+        throw new Error('Monstro ou NPC não encontrado para exclusão.');
+      }
+    });
+  }
+
+  private registerApiHandlers(): void {
+    this.handle(
+      IPC_CHANNELS.API_DND_SEARCH,
+      async (_event, category: DndSearchCategory, query: string) => {
+        this.requireUser();
+        const safeQuery = this.deps.validationService.sanitizeText(query, 120, 'Termo de busca', true);
+        return this.deps.dndRulesApiService.search(category, safeQuery);
+      }
+    );
+
+    this.handle(
+      IPC_CHANNELS.API_DND_DETAIL,
+      async (_event, category: DndSearchCategory, index: string) => {
+        this.requireUser();
+        const safeIndex = this.deps.validationService.sanitizeText(index, 120, 'Índice D&D', false);
+        return this.deps.dndRulesApiService.getDetail(category, safeIndex);
+      }
+    );
+
+    this.handle(IPC_CHANNELS.API_TRANSLATE_EN_PT, async (_event, text: string) => {
+      this.requireUser();
+      const safeText = this.deps.validationService.sanitizeText(text, 5000, 'Texto para tradução', false);
+      return this.deps.translationApiService.translateEnToPt(safeText);
+    });
+
+    this.handle(IPC_CHANNELS.API_WHATSAPP_GET_CONFIG, async () => {
+      this.requireDm();
+      return this.deps.whatsAppNotificationService.getMaskedConfig();
+    });
+
+    this.handle(
+      IPC_CHANNELS.API_WHATSAPP_SET_CONFIG,
+      async (_event, config: Partial<WhatsAppConfig>) => {
+        this.requireDm();
+        if (config !== null && typeof config !== 'object') {
+          throw new ValidationError('Configuração do WhatsApp inválida.');
+        }
+
+        const sanitizedConfig: Partial<WhatsAppConfig> = {};
+        if (config.provider !== undefined) {
+          sanitizedConfig.provider = config.provider;
+        }
+        if (config.apiUrl !== undefined) {
+          sanitizedConfig.apiUrl = this.deps.validationService.sanitizeText(
+            config.apiUrl,
+            300,
+            'URL da API WhatsApp',
+            true
+          );
+        }
+        if (config.apiToken !== undefined) {
+          const cleanToken = this.deps.validationService.sanitizeText(
+            config.apiToken,
+            500,
+            'Token da API WhatsApp',
+            true
+          );
+          if (cleanToken && !cleanToken.includes('****')) {
+            sanitizedConfig.apiToken = cleanToken;
+          }
+        }
+        if (config.phoneNumberId !== undefined) {
+          sanitizedConfig.phoneNumberId = this.deps.validationService.sanitizeText(
+            config.phoneNumberId,
+            80,
+            'Phone Number ID',
+            true
+          );
+        }
+        if (config.instanceName !== undefined) {
+          sanitizedConfig.instanceName = this.deps.validationService.sanitizeText(
+            config.instanceName,
+            80,
+            'Nome da instância',
+            true
+          );
+        }
+
+        this.deps.whatsAppNotificationService.setSessionConfig(sanitizedConfig);
+        return this.deps.whatsAppNotificationService.getMaskedConfig();
+      }
+    );
+
+    this.handle(
+      IPC_CHANNELS.API_WHATSAPP_SEND_REMINDER,
+      async (_event, payload: SendWhatsAppReminderPayload): Promise<WhatsAppSendResult[]> => {
+        const user = this.requireDm();
+        if (!payload || typeof payload !== 'object') {
+          throw new ValidationError('Dados de envio do lembrete são obrigatórios.');
+        }
+
+        const campaignId = this.validatePositiveId(payload.campaignId, 'ID da campanha');
+        const campaign = await this.requireCampaignOwner(campaignId, user.id);
+
+        let sessionSummary: string | undefined;
+        let sessionDateIso = campaign.nextSessionAt ?? '';
+        const sessionId =
+          payload.sessionId !== undefined && payload.sessionId !== null
+            ? this.validatePositiveId(payload.sessionId, 'ID da sessão')
+            : null;
+
+        if (sessionId !== null) {
+          const session = await this.deps.sessionRepository.findById(sessionId);
+          if (!session || session.campaignId !== campaignId) {
+            throw new Error('Sessão informada não pertence a esta campanha.');
+          }
+          sessionSummary = session.summary;
+          sessionDateIso = session.nextSessionDate ?? session.sessionDate;
+        }
+
+        const linkedPlayers = await this.deps.playerRepository.listByCampaign(campaignId);
+        const activePlayers = linkedPlayers.filter((player) => player.isActive);
+        if (activePlayers.length === 0) {
+          throw new Error('Nenhum jogador ativo vinculado a esta campanha para notificar.');
+        }
+
+        const customMessage = payload.customMessage
+          ? this.deps.validationService.sanitizeText(
+              payload.customMessage,
+              1500,
+              'Mensagem personalizada',
+              true
+            )
+          : '';
+
+        const finalMessage =
+          customMessage ||
+          this.deps.whatsAppNotificationService.buildSessionReminderMessage(
+            campaign.name,
+            sessionDateIso,
+            sessionSummary
+          );
+
+        const results = await this.deps.whatsAppNotificationService.sendReminders(
+          activePlayers,
+          finalMessage
+        );
+
+        let hasSuccessfulDispatch = false;
+        for (const result of results) {
+          if (result.status === 'SENT' || result.status === 'LINK_GENERATED') {
+            hasSuccessfulDispatch = true;
+          }
+
+          await this.deps.notificationLogRepository.create({
+            campaignId,
+            playerId: result.playerId > 0 ? result.playerId : null,
+            sessionId,
+            channel: 'WHATSAPP',
+            recipientPhone: result.phone,
+            message: finalMessage,
+            status: result.status,
+            responseInfo: `${result.provider}: ${result.detail}`
+          });
+        }
+
+        if (sessionId !== null && hasSuccessfulDispatch) {
+          await this.deps.sessionRepository.markReminderSent(sessionId, true);
+        }
+
+        return results;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.API_WHATSAPP_LOGS, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.notificationLogRepository.findByCampaign(safeCampaignId);
+    });
+
+    this.handle(IPC_CHANNELS.API_UTILITY_ATMOSPHERE, async (_event, cityName: string) => {
+      this.requireUser();
+      const safeCity = this.deps.validationService.sanitizeText(cityName, 120, 'Cidade/Região', false);
+      return this.deps.utilityApiService.getAdventureAtmosphere(safeCity);
+    });
+
+    this.handle(
+      IPC_CHANNELS.API_UTILITY_COINS,
+      async (_event, pp: number, gp: number, ep: number, sp: number, cp: number) => {
+        this.requireUser();
+        return this.deps.utilityApiService.convertCurrency(pp, gp, ep, sp, cp);
+      }
+    );
+  }
+
+  private registerSystemHandlers(): void {
+    this.handle(IPC_CHANNELS.SYSTEM_OPEN_EXTERNAL, async (_event, rawUrl: string) => {
+      this.requireUser();
+      const cleanUrl = this.deps.validationService.sanitizeText(rawUrl, 2500, 'URL externa', false);
+      let parsed: URL;
+      try {
+        parsed = new URL(cleanUrl);
+      } catch {
+        throw new ValidationError('URL externa inválida.');
+      }
+
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'wa.me') {
+        throw new AuthError('Abertura externa permitida apenas para links oficiais https://wa.me/.');
+      }
+
+      await shell.openExternal(parsed.toString());
+    });
+  }
+
+  private handle<TArgs extends unknown[], TResult>(
+    channel: string,
+    handler: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult>
+  ): void {
+    ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<IpcResult<TResult>> => {
+      try {
+        const data = await handler(event, ...(args as TArgs));
+        return { success: true, data };
+      } catch (error) {
+        return {
+          success: false,
+          error: this.formatSafeError(error)
+        };
+      }
+    });
+  }
+
+  private requireUser(): UserDTO {
+    return this.deps.authService.requireAuthenticatedUser();
+  }
+
+  private requireDm(): UserDTO {
+    const user = this.requireUser();
+    if (user.role !== 'DM') {
+      throw new AuthError('Ação restrita ao Mestre da Mesa (DM).');
+    }
+    return user;
+  }
+
+  private validatePositiveId(value: unknown, fieldName: string): number {
+    return this.deps.validationService.validateIntRange(
+      value,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      fieldName
+    );
+  }
+
+  private async requireCampaignOwner(campaignId: number, userId: number): Promise<CampaignDTO> {
+    const campaign = await this.deps.campaignRepository.findById(campaignId);
+    if (!campaign) {
+      throw new Error('Campanha não encontrada.');
+    }
+    if (campaign.userId !== userId) {
+      throw new AuthError('Você não tem permissão para alterar esta campanha.');
+    }
+    return campaign;
+  }
+
+  private async requireCampaignReadAccess(campaignId: number, user: UserDTO): Promise<CampaignDTO> {
+    const campaign = await this.deps.campaignRepository.findById(campaignId);
+    if (!campaign) {
+      throw new Error('Campanha não encontrada.');
+    }
+    const hasAccess = await this.deps.campaignRepository.userHasAccess(
+      campaignId,
+      user.id,
+      user.role,
+      user.email
+    );
+    if (!hasAccess) {
+      throw new AuthError('Você não possui acesso a esta campanha.');
+    }
+    return campaign;
+  }
+
+  private async requirePlayerModifyAccess(playerId: number, user: UserDTO): Promise<void> {
+    const player = await this.deps.playerRepository.findById(playerId);
+    if (!player) {
+      throw new Error('Jogador não encontrado.');
+    }
+    if (user.role === 'DM') {
+      if (player.userId !== null && player.userId !== user.id) {
+        throw new AuthError('Você não tem permissão para alterar este jogador.');
+      }
+      return;
+    }
+
+    const owns = await this.deps.playerRepository.isOwnedByUser(playerId, user.id, user.email);
+    if (!owns) {
+      throw new AuthError('Você só pode editar o seu próprio registro de jogador.');
+    }
+  }
+
+  private async requireCharacterReadAccess(characterId: number, user: UserDTO): Promise<CharacterDTO> {
+    const character = await this.deps.characterRepository.findByIdWithItems(characterId);
+    if (!character) {
+      throw new Error('Personagem não encontrado.');
+    }
+    await this.requireCampaignReadAccess(character.campaignId, user);
+    return character;
+  }
+
+  private async requireCharacterModifyAccess(
+    characterId: number,
+    user: UserDTO
+  ): Promise<CharacterDTO> {
+    const character = await this.deps.characterRepository.findByIdWithItems(characterId);
+    if (!character) {
+      throw new Error('Personagem não encontrado.');
+    }
+
+    if (user.role === 'DM') {
+      await this.requireCampaignOwner(character.campaignId, user.id);
+      return character;
+    }
+
+    await this.requireCampaignReadAccess(character.campaignId, user);
+    const ownsPlayer = await this.deps.playerRepository.isOwnedByUser(
+      character.playerId,
+      user.id,
+      user.email
+    );
+    if (!ownsPlayer) {
+      throw new AuthError('Jogadores só podem alterar os próprios personagens.');
+    }
+    return character;
+  }
+
+  private formatSafeError(error: unknown): string {
+    if (error instanceof AuthError || error instanceof ValidationError) {
+      return error.message;
+    }
+    if (error instanceof Error) {
+      return error.message;
+    }
+    return 'Erro interno inesperado ao processar requisição.';
+  }
+}

@@ -1,0 +1,179 @@
+import { app, BrowserWindow, dialog } from 'electron';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { DatabaseConnection } from '../database/DatabaseConnection';
+import { SchemaManager } from '../database/SchemaManager';
+import { CampaignRepository } from '../repositories/CampaignRepository';
+import { CharacterRepository } from '../repositories/CharacterRepository';
+import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
+import { NotificationLogRepository } from '../repositories/NotificationLogRepository';
+import { PlayerRepository } from '../repositories/PlayerRepository';
+import { SessionRepository } from '../repositories/SessionRepository';
+import { UserRepository } from '../repositories/UserRepository';
+import { AuthService } from '../services/AuthService';
+import { DndRulesApiService } from '../services/DndRulesApiService';
+import { TranslationApiService } from '../services/TranslationApiService';
+import { UtilityApiService } from '../services/UtilityApiService';
+import { ValidationService } from '../services/ValidationService';
+import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
+import { IpcController } from './IpcController';
+
+/**
+ * Classe principal POO responsável pelo ciclo de vida do Electron,
+ * inicialização do banco MySQL, injeção de dependências IPC e segurança da janela.
+ */
+export class MainApplication {
+  private mainWindow: BrowserWindow | null = null;
+  private ipcController: IpcController | null = null;
+  private dbConnection: DatabaseConnection | null = null;
+
+  public async bootstrap(): Promise<void> {
+    this.registerLifecycleEvents();
+    await app.whenReady();
+
+    try {
+      await this.initializeBackend();
+      await this.createMainWindow();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Falha ao inicializar aplicação.';
+      dialog.showErrorBox('Erro de Inicialização — Controle de Campanhas D&D', detail);
+      app.quit();
+    }
+  }
+
+  private registerLifecycleEvents(): void {
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        void this.createMainWindow();
+      }
+    });
+
+    app.on('window-all-closed', () => {
+      if (process.platform !== 'darwin') {
+        app.quit();
+      }
+    });
+
+    app.on('before-quit', () => {
+      this.ipcController?.disposeHandlers();
+      if (this.dbConnection) {
+        void this.dbConnection.close();
+        this.dbConnection = null;
+      }
+    });
+  }
+
+  private async initializeBackend(): Promise<void> {
+    const db = DatabaseConnection.getInstance();
+    this.dbConnection = db;
+
+    const isConnected = await db.testConnection();
+    if (!isConnected) {
+      throw new Error(
+        'Não foi possível conectar ao banco de dados MySQL configurado no .env. Verifique rede e credenciais.'
+      );
+    }
+
+    const schemaManager = new SchemaManager(db);
+    await schemaManager.initializeSchema();
+
+    const userRepository = new UserRepository(db);
+    const campaignRepository = new CampaignRepository(db);
+    const playerRepository = new PlayerRepository(db);
+    const characterRepository = new CharacterRepository(db);
+    const sessionRepository = new SessionRepository(db);
+    const monsterNpcRepository = new MonsterNpcRepository(db);
+    const notificationLogRepository = new NotificationLogRepository(db);
+
+    const validationService = new ValidationService();
+    const authService = new AuthService(userRepository, validationService);
+    const dndRulesApiService = new DndRulesApiService();
+    const translationApiService = new TranslationApiService();
+    const whatsAppNotificationService = new WhatsAppNotificationService();
+    const utilityApiService = new UtilityApiService();
+
+    this.ipcController = new IpcController({
+      authService,
+      validationService,
+      campaignRepository,
+      playerRepository,
+      characterRepository,
+      sessionRepository,
+      monsterNpcRepository,
+      notificationLogRepository,
+      dndRulesApiService,
+      translationApiService,
+      whatsAppNotificationService,
+      utilityApiService
+    });
+
+    this.ipcController.registerHandlers();
+  }
+
+  private async createMainWindow(): Promise<void> {
+    const rendererPath = path.resolve(__dirname, '../renderer/index.html');
+
+    this.mainWindow = new BrowserWindow({
+      width: 1360,
+      height: 860,
+      minWidth: 1024,
+      minHeight: 700,
+      title: 'Controle de Campanhas de D&D',
+      backgroundColor: '#12141a',
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false
+      }
+    });
+
+    this.configureWindowSecurity(this.mainWindow, rendererPath);
+
+    this.mainWindow.once('ready-to-show', () => {
+      this.mainWindow?.show();
+    });
+
+    this.mainWindow.on('closed', () => {
+      this.mainWindow = null;
+    });
+
+    if (fs.existsSync(rendererPath)) {
+      await this.mainWindow.loadFile(rendererPath);
+    } else {
+      const placeholderHtml = [
+        '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8">',
+        '<title>Controle de Campanhas de D&D</title></head>',
+        '<body style="background:#12141a;color:#f1f5f9;font-family:sans-serif;padding:2rem;">',
+        '<h1>Camada Electron pronta (Sprint 2)</h1>',
+        '<p>A interface visual Bootstrap (Sprint 3) ainda será gerada em src/renderer/.</p>',
+        '</body></html>'
+      ].join('');
+      await this.mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(placeholderHtml)}`);
+    }
+  }
+
+  private configureWindowSecurity(window: BrowserWindow, allowedEntryPath: string): void {
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+    const resolvedEntry = path.resolve(allowedEntryPath).toLowerCase();
+    window.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!targetUrl.startsWith('file://')) {
+        event.preventDefault();
+        return;
+      }
+      try {
+        const resolvedTarget = path.resolve(fileURLToPath(targetUrl)).toLowerCase();
+        if (resolvedTarget !== resolvedEntry) {
+          event.preventDefault();
+        }
+      } catch {
+        event.preventDefault();
+      }
+    });
+  }
+}

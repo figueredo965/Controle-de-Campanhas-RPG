@@ -1,5 +1,5 @@
 import { RowDataPacket } from 'mysql2/promise';
-import { CampaignDTO, CampaignInput, CampaignStatus } from '../shared/types';
+import { CampaignDTO, CampaignInput, CampaignStatus, UserRole } from '../shared/types';
 import { BaseRepository } from './BaseRepository';
 
 interface CampaignRow extends RowDataPacket {
@@ -62,6 +62,106 @@ export class CampaignRepository extends BaseRepository {
     );
 
     return rows.map((row) => this.mapRow(row));
+  }
+
+  /**
+   * Lists campaigns visible to an authenticated user according to their role:
+   * - DM: campaigns created/owned by the user.
+   * - PLAYER: campaigns owned by the user OR where the user is linked as an active player.
+   */
+  public async findAllForUser(
+    userId: number,
+    role: UserRole,
+    userEmail = ''
+  ): Promise<CampaignDTO[]> {
+    if (role === 'DM') {
+      return this.findAllByUserId(userId);
+    }
+
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const rows = await this.db.query<CampaignRow>(
+      `SELECT
+         c.id,
+         c.user_id,
+         c.name,
+         c.description,
+         c.system_version,
+         c.status,
+         c.next_session_at,
+         c.created_at,
+         COUNT(DISTINCT cp_all.player_id) AS player_count
+       FROM campaigns c
+       LEFT JOIN campaign_players cp_all
+         ON cp_all.campaign_id = c.id AND cp_all.is_active = TRUE
+       WHERE c.user_id = ?
+          OR EXISTS (
+            SELECT 1
+            FROM campaign_players cp_me
+            INNER JOIN players p_me ON p_me.id = cp_me.player_id
+            WHERE cp_me.campaign_id = c.id
+              AND cp_me.is_active = TRUE
+              AND (
+                p_me.user_id = ?
+                OR (? <> '' AND LOWER(p_me.email) = ?)
+              )
+          )
+       GROUP BY
+         c.id,
+         c.user_id,
+         c.name,
+         c.description,
+         c.system_version,
+         c.status,
+         c.next_session_at,
+         c.created_at
+       ORDER BY c.created_at DESC, c.id DESC`,
+      [userId, userId, normalizedEmail, normalizedEmail]
+    );
+
+    return rows.map((row) => this.mapRow(row));
+  }
+
+  /**
+   * Checks whether a user can read a campaign (DM owner or linked active PLAYER).
+   */
+  public async userHasAccess(
+    campaignId: number,
+    userId: number,
+    role: UserRole,
+    userEmail = ''
+  ): Promise<boolean> {
+    if (role === 'DM') {
+      const rows = await this.db.query<RowDataPacket>(
+        `SELECT id FROM campaigns WHERE id = ? AND user_id = ? LIMIT 1`,
+        [campaignId, userId]
+      );
+      return rows.length > 0;
+    }
+
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const rows = await this.db.query<RowDataPacket>(
+      `SELECT c.id
+       FROM campaigns c
+       WHERE c.id = ?
+         AND (
+           c.user_id = ?
+           OR EXISTS (
+             SELECT 1
+             FROM campaign_players cp
+             INNER JOIN players p ON p.id = cp.player_id
+             WHERE cp.campaign_id = c.id
+               AND cp.is_active = TRUE
+               AND (
+                 p.user_id = ?
+                 OR (? <> '' AND LOWER(p.email) = ?)
+               )
+           )
+         )
+       LIMIT 1`,
+      [campaignId, userId, userId, normalizedEmail, normalizedEmail]
+    );
+
+    return rows.length > 0;
   }
 
   public async findById(id: number): Promise<CampaignDTO | null> {

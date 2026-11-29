@@ -30,7 +30,7 @@ export class DatabaseConnection {
     DatabaseConnection.loadEnvironment();
     const config = DatabaseConnection.readConfig();
 
-    this.pool = mysql.createPool({
+    this.pool = createPool({
       host: config.host,
       port: config.port,
       user: config.user,
@@ -54,11 +54,11 @@ export class DatabaseConnection {
   }
 
   private static loadEnvironment(): void {
-    dotenv.config();
+    loadDotenv();
 
     if (!process.env.DB_HOST) {
       const fallbackEnvPath = path.resolve(__dirname, '../../.env');
-      dotenv.config({ path: fallbackEnvPath });
+      loadDotenv({ path: fallbackEnvPath });
     }
   }
 
