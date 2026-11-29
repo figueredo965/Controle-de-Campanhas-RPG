@@ -1,0 +1,284 @@
+export type UserRole = 'DM' | 'PLAYER';
+export type CampaignStatus = 'PLANEJAMENTO' | 'ATIVA' | 'PAUSADA' | 'CONCLUIDA';
+export type EntityType = 'MONSTER' | 'NPC';
+export type DndSearchCategory = 'monsters' | 'spells' | 'equipment';
+export type WhatsAppProvider = 'cloud_api' | 'evolution' | 'callmebot' | 'link_only';
+
+export interface IpcResult<T = void> {
+  success: boolean;
+  data?: T;
+  error?: string;
+}
+
+export interface UserDTO {
+  id: number;
+  username: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface LoginInput {
+  identifier: string;
+  password: string;
+}
+
+export interface RegisterInput {
+  username: string;
+  email: string;
+  password: string;
+  role: UserRole;
+}
+
+export interface AuthSession {
+  user: UserDTO;
+  token: string;
+}
+
+export interface CampaignDTO {
+  id: number;
+  userId: number;
+  name: string;
+  description: string;
+  systemVersion: string;
+  status: CampaignStatus;
+  nextSessionAt: string | null;
+  playerCount?: number;
+  createdAt: string;
+}
+
+export interface CampaignInput {
+  name: string;
+  description: string;
+  systemVersion: string;
+  status: CampaignStatus;
+  nextSessionAt: string | null;
+}
+
+export interface PlayerDTO {
+  id: number;
+  userId: number | null;
+  name: string;
+  whatsappPhone: string;
+  email: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface PlayerInput {
+  name: string;
+  whatsappPhone: string;
+  email: string;
+  notes: string;
+}
+
+export interface CampaignPlayerDTO {
+  id: number;
+  campaignId: number;
+  playerId: number;
+  playerName: string;
+  whatsappPhone: string;
+  email: string;
+  isActive: boolean;
+  joinedAt: string;
+}
+
+export interface InventoryItemDTO {
+  id: number;
+  characterId: number;
+  name: string;
+  quantity: number;
+  weight: number;
+  category: string;
+  description: string;
+}
+
+export interface InventoryItemInput {
+  characterId: number;
+  name: string;
+  quantity: number;
+  weight: number;
+  category: string;
+  description: string;
+}
+
+export interface CharacterDTO {
+  id: number;
+  campaignId: number;
+  playerId: number;
+  playerName?: string;
+  campaignName?: string;
+  name: string;
+  race: string;
+  characterClass: string;
+  level: number;
+  hpCurrent: number;
+  hpMax: number;
+  armorClass: number;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  xp: number;
+  notes: string;
+  items?: InventoryItemDTO[];
+  createdAt: string;
+}
+
+export interface CharacterInput {
+  campaignId: number;
+  playerId: number;
+  name: string;
+  race: string;
+  characterClass: string;
+  level: number;
+  hpCurrent: number;
+  hpMax: number;
+  armorClass: number;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  xp: number;
+  notes: string;
+}
+
+export interface SessionDTO {
+  id: number;
+  campaignId: number;
+  sessionNumber: number;
+  sessionDate: string;
+  summary: string;
+  xpDistributed: number;
+  nextSessionDate: string | null;
+  reminderSent: boolean;
+  createdAt: string;
+}
+
+export interface SessionInput {
+  campaignId: number;
+  sessionNumber: number;
+  sessionDate: string;
+  summary: string;
+  xpDistributed: number;
+  nextSessionDate: string | null;
+  applyXpToCharacters?: boolean;
+}
+
+export interface MonsterNpcDTO {
+  id: number;
+  campaignId: number;
+  name: string;
+  entityType: EntityType;
+  size: string;
+  creatureType: string;
+  alignment: string;
+  armorClass: number;
+  hitPoints: number;
+  hitDice: string;
+  speed: string;
+  challengeRating: string;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  actionsSummary: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface MonsterNpcInput {
+  campaignId: number;
+  name: string;
+  entityType: EntityType;
+  size: string;
+  creatureType: string;
+  alignment: string;
+  armorClass: number;
+  hitPoints: number;
+  hitDice: string;
+  speed: string;
+  challengeRating: string;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  actionsSummary: string;
+  notes: string;
+}
+
+export interface DndApiSearchResult {
+  category: DndSearchCategory;
+  index: string;
+  name: string;
+  summary: string;
+  rawDetails: Record<string, unknown>;
+}
+
+export interface TranslationResult {
+  originalText: string;
+  translatedText: string;
+  sourceLang: string;
+  targetLang: string;
+  provider: string;
+}
+
+export interface WhatsAppConfig {
+  provider: WhatsAppProvider;
+  apiUrl: string;
+  apiToken: string;
+  phoneNumberId: string;
+  instanceName: string;
+}
+
+export interface WhatsAppSendResult {
+  playerId: number;
+  playerName: string;
+  phone: string;
+  status: 'SENT' | 'LINK_GENERATED' | 'FAILED';
+  provider: WhatsAppProvider;
+  detail: string;
+  waMeUrl: string;
+}
+
+export interface NotificationLogDTO {
+  id: number;
+  campaignId: number;
+  playerId: number | null;
+  playerName?: string;
+  sessionId: number | null;
+  channel: string;
+  recipientPhone: string;
+  message: string;
+  status: string;
+  responseInfo: string;
+  sentAt: string;
+}
+
+export interface AdventureAtmosphereDTO {
+  locationName: string;
+  temperatureC: number;
+  windSpeedKmh: number;
+  weatherCode: number;
+  weatherDescriptionPt: string;
+  rpgHook: string;
+  fetchedAt: string;
+}
+
+export interface CurrencyConversionDTO {
+  pp: number;
+  gp: number;
+  ep: number;
+  sp: number;
+  cp: number;
+  totalCopper: number;
+  totalGold: number;
+}

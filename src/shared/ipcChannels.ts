@@ -1,0 +1,142 @@
+import {
+  AdventureAtmosphereDTO,
+  AuthSession,
+  CampaignDTO,
+  CampaignInput,
+  CampaignPlayerDTO,
+  CharacterDTO,
+  CharacterInput,
+  CurrencyConversionDTO,
+  DndApiSearchResult,
+  DndSearchCategory,
+  InventoryItemDTO,
+  InventoryItemInput,
+  IpcResult,
+  LoginInput,
+  MonsterNpcDTO,
+  MonsterNpcInput,
+  NotificationLogDTO,
+  PlayerDTO,
+  PlayerInput,
+  RegisterInput,
+  SessionDTO,
+  SessionInput,
+  TranslationResult,
+  UserDTO,
+  WhatsAppConfig,
+  WhatsAppSendResult
+} from './types';
+
+export const IPC_CHANNELS = {
+  AUTH_LOGIN: 'auth:login',
+  AUTH_REGISTER: 'auth:register',
+  AUTH_LOGOUT: 'auth:logout',
+  AUTH_CURRENT_USER: 'auth:current-user',
+
+  CAMPAIGN_LIST: 'campaign:list',
+  CAMPAIGN_CREATE: 'campaign:create',
+  CAMPAIGN_UPDATE: 'campaign:update',
+  CAMPAIGN_DELETE: 'campaign:delete',
+  CAMPAIGN_PLAYERS_LIST: 'campaign:players-list',
+  CAMPAIGN_PLAYER_LINK: 'campaign:player-link',
+  CAMPAIGN_PLAYER_UNLINK: 'campaign:player-unlink',
+
+  PLAYER_LIST: 'player:list',
+  PLAYER_CREATE: 'player:create',
+  PLAYER_UPDATE: 'player:update',
+  PLAYER_DELETE: 'player:delete',
+
+  CHARACTER_LIST_BY_CAMPAIGN: 'character:list-by-campaign',
+  CHARACTER_GET: 'character:get',
+  CHARACTER_CREATE: 'character:create',
+  CHARACTER_UPDATE: 'character:update',
+  CHARACTER_DELETE: 'character:delete',
+  CHARACTER_ADD_ITEM: 'character:add-item',
+  CHARACTER_DELETE_ITEM: 'character:delete-item',
+
+  SESSION_LIST_BY_CAMPAIGN: 'session:list-by-campaign',
+  SESSION_CREATE: 'session:create',
+  SESSION_UPDATE: 'session:update',
+  SESSION_DELETE: 'session:delete',
+
+  MONSTER_LIST_BY_CAMPAIGN: 'monster:list-by-campaign',
+  MONSTER_CREATE: 'monster:create',
+  MONSTER_UPDATE: 'monster:update',
+  MONSTER_DELETE: 'monster:delete',
+
+  API_DND_SEARCH: 'api:dnd-search',
+  API_DND_DETAIL: 'api:dnd-detail',
+  API_TRANSLATE_EN_PT: 'api:translate-en-pt',
+  API_WHATSAPP_GET_CONFIG: 'api:whatsapp-get-config',
+  API_WHATSAPP_SET_CONFIG: 'api:whatsapp-set-config',
+  API_WHATSAPP_SEND_REMINDER: 'api:whatsapp-send-reminder',
+  API_WHATSAPP_LOGS: 'api:whatsapp-logs',
+  API_UTILITY_ATMOSPHERE: 'api:utility-atmosphere',
+  API_UTILITY_COINS: 'api:utility-coins',
+  SYSTEM_OPEN_EXTERNAL: 'system:open-external'
+} as const;
+
+export interface SendWhatsAppReminderPayload {
+  campaignId: number;
+  sessionId?: number | null;
+  customMessage?: string;
+}
+
+export interface DndDesktopBridge {
+  auth: {
+    login(input: LoginInput): Promise<IpcResult<AuthSession>>;
+    register(input: RegisterInput): Promise<IpcResult<AuthSession>>;
+    logout(): Promise<IpcResult>;
+    getCurrentUser(): Promise<IpcResult<UserDTO | null>>;
+  };
+  campaigns: {
+    list(): Promise<IpcResult<CampaignDTO[]>>;
+    create(input: CampaignInput): Promise<IpcResult<CampaignDTO>>;
+    update(id: number, input: CampaignInput): Promise<IpcResult<CampaignDTO>>;
+    remove(id: number): Promise<IpcResult>;
+    listPlayers(campaignId: number): Promise<IpcResult<CampaignPlayerDTO[]>>;
+    linkPlayer(campaignId: number, playerId: number): Promise<IpcResult>;
+    unlinkPlayer(campaignId: number, playerId: number): Promise<IpcResult>;
+  };
+  players: {
+    list(): Promise<IpcResult<PlayerDTO[]>>;
+    create(input: PlayerInput): Promise<IpcResult<PlayerDTO>>;
+    update(id: number, input: PlayerInput): Promise<IpcResult<PlayerDTO>>;
+    remove(id: number): Promise<IpcResult>;
+  };
+  characters: {
+    listByCampaign(campaignId: number): Promise<IpcResult<CharacterDTO[]>>;
+    get(id: number): Promise<IpcResult<CharacterDTO>>;
+    create(input: CharacterInput): Promise<IpcResult<CharacterDTO>>;
+    update(id: number, input: CharacterInput): Promise<IpcResult<CharacterDTO>>;
+    remove(id: number): Promise<IpcResult>;
+    addItem(input: InventoryItemInput): Promise<IpcResult<InventoryItemDTO>>;
+    deleteItem(itemId: number): Promise<IpcResult>;
+  };
+  sessions: {
+    listByCampaign(campaignId: number): Promise<IpcResult<SessionDTO[]>>;
+    create(input: SessionInput): Promise<IpcResult<SessionDTO>>;
+    update(id: number, input: SessionInput): Promise<IpcResult<SessionDTO>>;
+    remove(id: number): Promise<IpcResult>;
+  };
+  monsters: {
+    listByCampaign(campaignId: number): Promise<IpcResult<MonsterNpcDTO[]>>;
+    create(input: MonsterNpcInput): Promise<IpcResult<MonsterNpcDTO>>;
+    update(id: number, input: MonsterNpcInput): Promise<IpcResult<MonsterNpcDTO>>;
+    remove(id: number): Promise<IpcResult>;
+  };
+  apis: {
+    searchDnd(category: DndSearchCategory, query: string): Promise<IpcResult<DndApiSearchResult[]>>;
+    getDndDetail(category: DndSearchCategory, index: string): Promise<IpcResult<DndApiSearchResult>>;
+    translateEnToPt(text: string): Promise<IpcResult<TranslationResult>>;
+    getWhatsAppConfig(): Promise<IpcResult<WhatsAppConfig>>;
+    setWhatsAppConfig(config: Partial<WhatsAppConfig>): Promise<IpcResult<WhatsAppConfig>>;
+    sendWhatsAppReminder(payload: SendWhatsAppReminderPayload): Promise<IpcResult<WhatsAppSendResult[]>>;
+    listWhatsAppLogs(campaignId: number): Promise<IpcResult<NotificationLogDTO[]>>;
+    getAtmosphere(cityName: string): Promise<IpcResult<AdventureAtmosphereDTO>>;
+    convertCoins(pp: number, gp: number, ep: number, sp: number, cp: number): Promise<IpcResult<CurrencyConversionDTO>>;
+  };
+  system: {
+    openExternalWhatsApp(url: string): Promise<IpcResult>;
+  };
+}

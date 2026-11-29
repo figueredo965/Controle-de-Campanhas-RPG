@@ -1,0 +1,252 @@
+import { DatabaseConnection } from './DatabaseConnection';
+
+interface TableDefinition {
+  name: string;
+  ddl: string;
+}
+
+/**
+ * Responsible for idempotent initialization of the normalized relational MySQL schema.
+ * Creates 9 InnoDB tables with foreign keys and indexes.
+ */
+export class SchemaManager {
+  private readonly db: DatabaseConnection;
+
+  private static readonly TABLES: readonly TableDefinition[] = [
+    {
+      name: 'users',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS users (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          username VARCHAR(60) NOT NULL,
+          email VARCHAR(160) NOT NULL,
+          password_hash VARCHAR(255) NOT NULL,
+          role ENUM('DM', 'PLAYER') NOT NULL DEFAULT 'DM',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY uq_users_username (username),
+          UNIQUE KEY uq_users_email (email)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'campaigns',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS campaigns (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          user_id INT UNSIGNED NOT NULL,
+          name VARCHAR(150) NOT NULL,
+          description TEXT NOT NULL,
+          system_version VARCHAR(60) NOT NULL DEFAULT 'D&D 5e',
+          status ENUM('PLANEJAMENTO', 'ATIVA', 'PAUSADA', 'CONCLUIDA') NOT NULL DEFAULT 'PLANEJAMENTO',
+          next_session_at DATETIME NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_campaigns_user_id (user_id),
+          INDEX idx_campaigns_status (status),
+          CONSTRAINT fk_campaigns_user
+            FOREIGN KEY (user_id) REFERENCES users(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'players',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS players (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          user_id INT UNSIGNED NULL,
+          name VARCHAR(120) NOT NULL,
+          whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '',
+          email VARCHAR(160) NOT NULL DEFAULT '',
+          notes TEXT NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_players_user_id (user_id),
+          INDEX idx_players_name (name),
+          CONSTRAINT fk_players_user
+            FOREIGN KEY (user_id) REFERENCES users(id)
+            ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'campaign_players',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS campaign_players (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          player_id INT UNSIGNED NOT NULL,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY uq_camp_player (campaign_id, player_id),
+          INDEX idx_campaign_players_player_id (player_id),
+          CONSTRAINT fk_campaign_players_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE,
+          CONSTRAINT fk_campaign_players_player
+            FOREIGN KEY (player_id) REFERENCES players(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'characters',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS characters (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          player_id INT UNSIGNED NOT NULL,
+          name VARCHAR(120) NOT NULL,
+          race VARCHAR(80) NOT NULL,
+          character_class VARCHAR(80) NOT NULL,
+          level INT UNSIGNED NOT NULL DEFAULT 1,
+          hp_current INT NOT NULL DEFAULT 10,
+          hp_max INT NOT NULL DEFAULT 10,
+          armor_class INT NOT NULL DEFAULT 10,
+          strength INT NOT NULL DEFAULT 10,
+          dexterity INT NOT NULL DEFAULT 10,
+          constitution INT NOT NULL DEFAULT 10,
+          intelligence INT NOT NULL DEFAULT 10,
+          wisdom INT NOT NULL DEFAULT 10,
+          charisma INT NOT NULL DEFAULT 10,
+          xp INT UNSIGNED NOT NULL DEFAULT 0,
+          notes TEXT NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_characters_campaign_id (campaign_id),
+          INDEX idx_characters_player_id (player_id),
+          CONSTRAINT fk_characters_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE,
+          CONSTRAINT fk_characters_player
+            FOREIGN KEY (player_id) REFERENCES players(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'character_items',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS character_items (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          character_id INT UNSIGNED NOT NULL,
+          name VARCHAR(150) NOT NULL,
+          quantity INT UNSIGNED NOT NULL DEFAULT 1,
+          weight DECIMAL(8, 2) NOT NULL DEFAULT 0.00,
+          category VARCHAR(80) NOT NULL DEFAULT 'Equipamento',
+          description TEXT NOT NULL,
+          PRIMARY KEY (id),
+          INDEX idx_character_items_character_id (character_id),
+          CONSTRAINT fk_character_items_character
+            FOREIGN KEY (character_id) REFERENCES characters(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'sessions',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS sessions (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          session_number INT UNSIGNED NOT NULL,
+          session_date DATETIME NOT NULL,
+          summary TEXT NOT NULL,
+          xp_distributed INT UNSIGNED NOT NULL DEFAULT 0,
+          next_session_date DATETIME NULL,
+          reminder_sent BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_sessions_campaign_id (campaign_id),
+          INDEX idx_sessions_date (session_date),
+          CONSTRAINT fk_sessions_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'monsters_npcs',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS monsters_npcs (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          name VARCHAR(150) NOT NULL,
+          entity_type ENUM('MONSTER', 'NPC') NOT NULL DEFAULT 'MONSTER',
+          size VARCHAR(40) NOT NULL DEFAULT 'Medium',
+          creature_type VARCHAR(80) NOT NULL DEFAULT 'Humanoid',
+          alignment VARCHAR(80) NOT NULL DEFAULT 'Neutral',
+          armor_class INT NOT NULL DEFAULT 10,
+          hit_points INT NOT NULL DEFAULT 10,
+          hit_dice VARCHAR(40) NOT NULL DEFAULT '2d8',
+          speed VARCHAR(100) NOT NULL DEFAULT '30 ft.',
+          challenge_rating VARCHAR(20) NOT NULL DEFAULT '1',
+          strength INT NOT NULL DEFAULT 10,
+          dexterity INT NOT NULL DEFAULT 10,
+          constitution INT NOT NULL DEFAULT 10,
+          intelligence INT NOT NULL DEFAULT 10,
+          wisdom INT NOT NULL DEFAULT 10,
+          charisma INT NOT NULL DEFAULT 10,
+          actions_summary TEXT NOT NULL,
+          notes TEXT NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_monsters_npcs_campaign_id (campaign_id),
+          INDEX idx_monsters_npcs_type (entity_type),
+          CONSTRAINT fk_monsters_npcs_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'notification_logs',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS notification_logs (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          player_id INT UNSIGNED NULL,
+          session_id INT UNSIGNED NULL,
+          channel VARCHAR(40) NOT NULL DEFAULT 'WHATSAPP',
+          recipient_phone VARCHAR(30) NOT NULL,
+          message TEXT NOT NULL,
+          status VARCHAR(30) NOT NULL,
+          response_info TEXT NOT NULL,
+          sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_notification_logs_campaign_id (campaign_id),
+          INDEX idx_notification_logs_player_id (player_id),
+          INDEX idx_notification_logs_session_id (session_id),
+          CONSTRAINT fk_notification_logs_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE,
+          CONSTRAINT fk_notification_logs_player
+            FOREIGN KEY (player_id) REFERENCES players(id)
+            ON DELETE SET NULL,
+          CONSTRAINT fk_notification_logs_session
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+            ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+  ];
+
+  constructor(db: DatabaseConnection = DatabaseConnection.getInstance()) {
+    this.db = db;
+  }
+
+  public getExpectedTableNames(): readonly string[] {
+    return SchemaManager.TABLES.map((table) => table.name);
+  }
+
+  /**
+   * Creates all 9 relational tables in dependency order if they do not already exist.
+   */
+  public async initializeSchema(): Promise<void> {
+    for (const table of SchemaManager.TABLES) {
+      await this.db.executeDDL(table.ddl);
+    }
+  }
+}

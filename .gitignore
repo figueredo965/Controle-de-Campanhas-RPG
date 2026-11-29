@@ -1,0 +1,16 @@
+# Dependencies & Build outputs
+node_modules/
+dist/
+out/
+release/
+
+# Sensitive environment files
+.env
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
