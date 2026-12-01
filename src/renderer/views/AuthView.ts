@@ -38,17 +38,15 @@ export class AuthView {
 
   public switchMode(mode: 'login' | 'register'): void {
     this.clearError();
-    if (mode === 'login') {
-      this.tabLoginBtn.classList.add('active');
-      this.tabRegisterBtn.classList.remove('active');
-      this.loginForm.classList.remove('d-none');
-      this.registerForm.classList.add('d-none');
-    } else {
-      this.tabRegisterBtn.classList.add('active');
-      this.tabLoginBtn.classList.remove('active');
-      this.registerForm.classList.remove('d-none');
-      this.loginForm.classList.add('d-none');
-    }
+    const isLogin = mode === 'login';
+
+    this.tabLoginBtn.classList.toggle('active', isLogin);
+    this.tabLoginBtn.setAttribute('aria-selected', String(isLogin));
+    this.tabRegisterBtn.classList.toggle('active', !isLogin);
+    this.tabRegisterBtn.setAttribute('aria-selected', String(!isLogin));
+
+    this.loginForm.classList.toggle('d-none', !isLogin);
+    this.registerForm.classList.toggle('d-none', isLogin);
   }
 
   private async handleLogin(): Promise<void> {
@@ -57,16 +55,20 @@ export class AuthView {
     const password = DomHelper.byId<HTMLInputElement>('login-password').value;
     const submitBtn = DomHelper.byId<HTMLButtonElement>('login-submit-btn');
 
+    const originalChildren = Array.from(submitBtn.childNodes).map((n) => n.cloneNode(true));
     submitBtn.disabled = true;
+    submitBtn.textContent = 'Entrando na mesa...';
+
     try {
       const session = await this.api.login({ identifier, password });
       this.loginForm.reset();
-      DomHelper.showToast(`Bem-vindo, ${session.user.username}!`, 'success');
+      DomHelper.showToast(`Bem-vindo à mesa, ${session.user.username}!`, 'success');
       this.onAuthenticated(session.user);
     } catch (error) {
       this.showError(error instanceof Error ? error.message : 'Erro ao entrar.');
     } finally {
       submitBtn.disabled = false;
+      submitBtn.replaceChildren(...originalChildren);
     }
   }
 
@@ -78,7 +80,10 @@ export class AuthView {
     const password = DomHelper.byId<HTMLInputElement>('register-password').value;
     const submitBtn = DomHelper.byId<HTMLButtonElement>('register-submit-btn');
 
+    const originalChildren = Array.from(submitBtn.childNodes).map((n) => n.cloneNode(true));
     submitBtn.disabled = true;
+    submitBtn.textContent = 'Criando conta...';
+
     try {
       const session = await this.api.register({ username, email, password, role });
       this.registerForm.reset();
@@ -88,6 +93,7 @@ export class AuthView {
       this.showError(error instanceof Error ? error.message : 'Erro ao cadastrar.');
     } finally {
       submitBtn.disabled = false;
+      submitBtn.replaceChildren(...originalChildren);
     }
   }
 

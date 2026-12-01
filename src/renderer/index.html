@@ -7,25 +7,25 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self';"
   />
-  <title>Controle de Campanhas de D&amp;D</title>
+  <title>Grimório VTT — Controle de Campanhas de D&amp;D</title>
   <link rel="stylesheet" href="../../node_modules/bootstrap/dist/css/bootstrap.min.css" />
   <link rel="stylesheet" href="../../node_modules/bootstrap-icons/font/bootstrap-icons.min.css" />
   <link rel="stylesheet" href="./styles/theme.css" />
 </head>
-<body class="rpg-body">
+<body class="vtt-body">
   <!-- Tela de Autenticação -->
   <section id="auth-shell" class="auth-shell d-flex align-items-center justify-content-center p-3">
-    <div class="card rpg-card auth-card shadow-lg">
+    <div class="card vtt-card auth-card">
       <div class="card-body p-4 p-md-5">
         <div class="text-center mb-4">
           <div class="brand-crest mx-auto mb-3">
-            <i class="bi bi-dice-d20-fill fs-2 text-warning"></i>
+            <i class="bi bi-dice-d20-fill fs-2 text-gold"></i>
           </div>
-          <h1 class="h4 fw-bold text-gold mb-1">Controle de Campanhas D&amp;D</h1>
-          <p class="text-secondary small mb-0">Gestão de Mesas, Fichas, Sessões e APIs RPG</p>
+          <h1 class="h4 vtt-title text-gold mb-1">Grimório da Mesa</h1>
+          <p class="vtt-muted small mb-0">Ambiente de Campanha D&amp;D 5e • Mestres &amp; Aventureiros</p>
         </div>
 
-        <ul class="nav nav-pills nav-fill mb-4" id="auth-tabs" role="tablist">
+        <ul class="nav nav-pills nav-fill vtt-auth-tabs mb-4" id="auth-tabs" role="tablist">
           <li class="nav-item" role="presentation">
             <button
               class="nav-link active"
@@ -50,11 +50,11 @@
           </li>
         </ul>
 
-        <div id="auth-error-alert" class="alert alert-danger d-none py-2 small" role="alert"></div>
+        <div id="auth-error-alert" class="alert vtt-alert-danger d-none py-2 small" role="alert"></div>
 
         <form id="login-form" class="vstack gap-3">
           <div>
-            <label for="login-identifier" class="form-label small">Usuário ou E-mail</label>
+            <label for="login-identifier" class="form-label small vtt-label">Usuário ou E-mail</label>
             <input
               type="text"
               class="form-control"
@@ -65,7 +65,7 @@
             />
           </div>
           <div>
-            <label for="login-password" class="form-label small">Senha</label>
+            <label for="login-password" class="form-label small vtt-label">Senha</label>
             <input
               type="password"
               class="form-control"
@@ -75,14 +75,14 @@
               placeholder="••••••"
             />
           </div>
-          <button type="submit" class="btn btn-warning fw-semibold w-100 mt-1" id="login-submit-btn">
-            <i class="bi bi-shield-lock me-1"></i>Entrar na Mesa
+          <button type="submit" class="btn btn-vtt-gold w-100 mt-1" id="login-submit-btn">
+            <i class="bi bi-shield-lock me-1"></i>Entrar na Campanha
           </button>
         </form>
 
         <form id="register-form" class="vstack gap-3 d-none">
           <div>
-            <label for="register-username" class="form-label small">Nome de Usuário</label>
+            <label for="register-username" class="form-label small vtt-label">Nome de Usuário</label>
             <input
               type="text"
               class="form-control"
@@ -94,7 +94,7 @@
             />
           </div>
           <div>
-            <label for="register-email" class="form-label small">E-mail</label>
+            <label for="register-email" class="form-label small vtt-label">E-mail</label>
             <input
               type="email"
               class="form-control"
@@ -105,14 +105,14 @@
             />
           </div>
           <div>
-            <label for="register-role" class="form-label small">Perfil na Mesa</label>
+            <label for="register-role" class="form-label small vtt-label">Perfil na Mesa</label>
             <select class="form-select" id="register-role" required>
-              <option value="DM">Mestre (DM) — Gerencia campanhas e sessões</option>
-              <option value="PLAYER">Jogador (Player) — Acompanha mesa e ficha</option>
+              <option value="DM">Mestre (DM) — Gerencia campanhas, sessões e bestiário</option>
+              <option value="PLAYER">Jogador (PLAYER) — Acompanha campanha e própria ficha</option>
             </select>
           </div>
           <div>
-            <label for="register-password" class="form-label small">Senha (mín. 6 caracteres)</label>
+            <label for="register-password" class="form-label small vtt-label">Senha (mín. 6 caracteres)</label>
             <input
               type="password"
               class="form-control"
@@ -123,7 +123,7 @@
               autocomplete="new-password"
             />
           </div>
-          <button type="submit" class="btn btn-warning fw-semibold w-100 mt-1" id="register-submit-btn">
+          <button type="submit" class="btn btn-vtt-gold w-100 mt-1" id="register-submit-btn">
             <i class="bi bi-stars me-1"></i>Criar Conta
           </button>
         </form>
@@ -131,67 +131,173 @@
     </div>
   </section>
 
-  <!-- Aplicação Principal -->
-  <div id="app-shell" class="app-shell d-none">
-    <aside class="rpg-sidebar d-flex flex-column p-3">
-      <div class="d-flex align-items-center gap-2 pb-3 border-bottom border-secondary-subtle">
-        <i class="bi bi-dice-d20-fill fs-3 text-warning"></i>
-        <div>
-          <div class="fw-bold text-gold lh-sm">Grimório D&amp;D</div>
-          <small class="text-secondary">Campanhas &amp; Mesa</small>
+  <!-- Aplicação Principal — Layout VTT em 3 Regiões -->
+  <div id="app-shell" class="vtt-shell d-none">
+    <!-- Topbar Discreta -->
+    <header class="vtt-topbar">
+      <div class="d-flex align-items-center gap-2 min-w-0">
+        <button
+          type="button"
+          id="toggle-left-panel-btn"
+          class="btn btn-vtt-icon btn-sm"
+          title="Recolher ou expandir navegação"
+          aria-label="Alternar barra de navegação"
+        >
+          <i class="bi bi-layout-sidebar"></i>
+        </button>
+
+        <div class="vtt-topbar-brand d-flex align-items-center gap-2 min-w-0">
+          <i class="bi bi-dice-d20-fill text-gold"></i>
+          <span id="topbar-campaign-name" class="fw-semibold text-truncate">Nenhuma campanha ativa</span>
+          <span class="vtt-topbar-sep">/</span>
+          <span id="topbar-view-title" class="vtt-muted small text-truncate">Visão Geral</span>
         </div>
       </div>
 
-      <div class="mt-3 mb-3">
-        <label for="global-campaign-select" class="form-label small text-secondary mb-1">
-          <i class="bi bi-map me-1"></i>Campanha Ativa
-        </label>
-        <select id="global-campaign-select" class="form-select form-select-sm"></select>
+      <div class="d-flex align-items-center gap-2 flex-shrink-0">
+        <span id="topbar-campaign-status" class="vtt-badge vtt-badge-neutral d-none d-sm-inline-flex">
+          SEM MESA
+        </span>
+        <span id="topbar-role-pill" class="vtt-badge vtt-badge-gold d-none d-md-inline-flex">
+          Mestre
+        </span>
+        <button
+          type="button"
+          id="toggle-right-panel-btn"
+          class="btn btn-vtt-icon btn-sm"
+          title="Recolher ou expandir informações rápidas"
+          aria-label="Alternar painel rápido"
+        >
+          <i class="bi bi-layout-sidebar-reverse"></i>
+        </button>
       </div>
+    </header>
 
-      <nav class="nav nav-pills flex-column gap-1 mb-auto" id="main-nav">
-        <button class="nav-link active text-start" type="button" data-view="campaigns">
-          <i class="bi bi-compass me-2"></i>Campanhas &amp; Grupos
-        </button>
-        <button class="nav-link text-start" type="button" data-view="characters">
-          <i class="bi bi-person-badge me-2"></i>Personagens &amp; Itens
-        </button>
-        <button class="nav-link text-start" type="button" data-view="sessions">
-          <i class="bi bi-journal-richtext me-2"></i>Sessões &amp; WhatsApp
-        </button>
-        <button class="nav-link text-start" type="button" data-view="monsters">
-          <i class="bi bi-bug-fill me-2"></i>Monstros &amp; NPCs
-        </button>
-        <button class="nav-link text-start" type="button" data-view="tools">
-          <i class="bi bi-stars me-2"></i>APIs &amp; Utilidades
-        </button>
-      </nav>
+    <!-- Corpo de 3 Colunas -->
+    <div id="vtt-workspace" class="vtt-workspace">
+      <!-- Região 1: Barra Lateral Esquerda (Navegação) -->
+      <aside id="vtt-left-panel" class="vtt-sidebar" aria-label="Navegação da campanha">
+        <div id="sidebar-campaign-identity" class="vtt-campaign-identity">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <div class="vtt-campaign-crest">
+              <i class="bi bi-shield-fill text-gold"></i>
+            </div>
+            <div class="min-w-0 flex-grow-1">
+              <div id="sidebar-campaign-title" class="fw-semibold text-truncate small">
+                Selecione uma Mesa
+              </div>
+              <div id="sidebar-campaign-meta" class="vtt-muted xsmall text-truncate">
+                D&amp;D 5e
+              </div>
+            </div>
+          </div>
 
-      <div class="pt-3 border-top border-secondary-subtle mt-3">
-        <div class="d-flex align-items-center justify-content-between mb-2">
-          <div class="text-truncate pe-2">
-            <div id="current-user-name" class="fw-semibold small text-truncate">Usuário</div>
-            <span id="current-user-role" class="badge text-bg-warning">DM</span>
+          <label for="global-campaign-select" class="visually-hidden">Campanha Ativa</label>
+          <select id="global-campaign-select" class="form-select form-select-sm"></select>
+        </div>
+
+        <nav class="vtt-nav-scroll" id="main-nav">
+          <div class="vtt-nav-group-label">Campanha</div>
+          <button class="vtt-nav-btn active" type="button" data-view="overview" title="Visão geral">
+            <i class="bi bi-compass-fill"></i>
+            <span class="vtt-nav-text">Visão geral</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="players" title="Jogadores">
+            <i class="bi bi-people-fill"></i>
+            <span class="vtt-nav-text">Jogadores</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="characters" title="Personagens">
+            <i class="bi bi-person-vcard-fill"></i>
+            <span class="vtt-nav-text">Personagens</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="journal" title="Diário">
+            <i class="bi bi-book-half"></i>
+            <span class="vtt-nav-text">Diário</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="sessions" title="Sessões">
+            <i class="bi bi-calendar2-week-fill"></i>
+            <span class="vtt-nav-text">Sessões</span>
+          </button>
+
+          <div class="vtt-nav-group-label mt-3">Mesa &amp; Acervo</div>
+          <button class="vtt-nav-btn" type="button" data-view="monsters" title="Monstros/NPCs">
+            <i class="bi bi-shield-shaded"></i>
+            <span class="vtt-nav-text">Monstros/NPCs</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="inventory" title="Inventário">
+            <i class="bi bi-backpack2-fill"></i>
+            <span class="vtt-nav-text">Inventário</span>
+          </button>
+
+          <div class="vtt-nav-group-label mt-3">Suporte</div>
+          <button class="vtt-nav-btn" type="button" data-view="tools" title="Ferramentas">
+            <i class="bi bi-dice-6-fill"></i>
+            <span class="vtt-nav-text">Ferramentas</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="apis" title="APIs">
+            <i class="bi bi-globe2"></i>
+            <span class="vtt-nav-text">APIs</span>
+          </button>
+          <button class="vtt-nav-btn" type="button" data-view="settings" title="Configurações">
+            <i class="bi bi-gear-fill"></i>
+            <span class="vtt-nav-text">Configurações</span>
+          </button>
+        </nav>
+
+        <div class="vtt-sidebar-footer">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <div class="min-w-0">
+              <div id="current-user-name" class="fw-semibold small text-truncate">Usuário</div>
+              <span id="current-user-role" class="vtt-badge vtt-badge-gold">DM</span>
+            </div>
+            <button
+              type="button"
+              id="logout-btn"
+              class="btn btn-vtt-danger-outline btn-sm flex-shrink-0"
+              title="Sair da conta"
+            >
+              <i class="bi bi-box-arrow-right"></i>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Região 2: Área Central (Conteúdo Principal) -->
+      <main class="vtt-main" id="vtt-main-area">
+        <div id="view-overview" class="app-view"></div>
+        <div id="view-players" class="app-view d-none"></div>
+        <div id="view-characters" class="app-view d-none"></div>
+        <div id="view-journal" class="app-view d-none"></div>
+        <div id="view-sessions" class="app-view d-none"></div>
+        <div id="view-monsters" class="app-view d-none"></div>
+        <div id="view-inventory" class="app-view d-none"></div>
+        <div id="view-tools" class="app-view d-none"></div>
+        <div id="view-apis" class="app-view d-none"></div>
+        <div id="view-settings" class="app-view d-none"></div>
+        <!-- Âncora temporária mantida apenas até a integração da Parte 3 em app.ts -->
+        <div id="view-campaigns" class="app-view d-none"></div>
+      </main>
+
+      <!-- Região 3: Painel Direito (Informações Rápidas) -->
+      <aside id="vtt-right-panel" class="vtt-right-panel" aria-label="Informações rápidas da sessão">
+        <div class="vtt-right-header">
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-lightning-charge-fill text-gold"></i>
+            <span class="fw-semibold small">Informações Rápidas</span>
           </div>
           <button
             type="button"
-            id="logout-btn"
-            class="btn btn-outline-danger btn-sm"
-            title="Sair da conta"
+            id="close-right-panel-btn"
+            class="btn btn-vtt-icon btn-sm d-lg-none"
+            title="Fechar painel rápido"
+            aria-label="Fechar painel rápido"
           >
-            <i class="bi bi-box-arrow-right"></i>
+            <i class="bi bi-x-lg"></i>
           </button>
         </div>
-      </div>
-    </aside>
-
-    <main class="rpg-main p-3 p-lg-4">
-      <div id="view-campaigns" class="app-view"></div>
-      <div id="view-characters" class="app-view d-none"></div>
-      <div id="view-sessions" class="app-view d-none"></div>
-      <div id="view-monsters" class="app-view d-none"></div>
-      <div id="view-tools" class="app-view d-none"></div>
-    </main>
+        <div id="quick-info-panel" class="vtt-right-scroll"></div>
+      </aside>
+    </div>
   </div>
 
   <!-- Toast Container -->
