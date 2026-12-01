@@ -1,22 +1,71 @@
-import type { CampaignDTO, PlayerDTO, UserDTO } from '../shared/types';
+import type {
+  CampaignDTO,
+  CampaignPlayerDTO,
+  CharacterDTO,
+  NotificationLogDTO,
+  PlayerDTO,
+  SessionDTO,
+  UserDTO
+} from '../shared/types';
+import { QuickInfoPanel } from './components/QuickInfoPanel.js';
 import { ApiClient } from './services/ApiClient.js';
 import { DomHelper } from './utils/DomHelper.js';
+import { ApisView } from './views/ApisView.js';
 import { AuthView } from './views/AuthView.js';
-import { CampaignView } from './views/CampaignView.js';
 import { CharacterView } from './views/CharacterView.js';
+import { InventoryView } from './views/InventoryView.js';
+import { JournalView } from './views/JournalView.js';
 import { MonsterView } from './views/MonsterView.js';
+import { OverviewView } from './views/OverviewView.js';
+import { PlayersView } from './views/PlayersView.js';
 import { SessionView } from './views/SessionView.js';
-import { ToolsApiView } from './views/ToolsApiView.js';
+import { LayoutPreferences, SettingsView } from './views/SettingsView.js';
+import { ToolsView } from './views/ToolsView.js';
 
-type NavViewKey = 'campaigns' | 'characters' | 'sessions' | 'monsters' | 'tools';
+type NavViewKey =
+  | 'overview'
+  | 'players'
+  | 'characters'
+  | 'journal'
+  | 'sessions'
+  | 'monsters'
+  | 'inventory'
+  | 'tools'
+  | 'apis'
+  | 'settings';
+
+const VIEW_LABELS: Record<NavViewKey, string> = {
+  overview: 'Visão Geral',
+  players: 'Jogadores',
+  characters: 'Personagens',
+  journal: 'Diário',
+  sessions: 'Sessões',
+  monsters: 'Monstros/NPCs',
+  inventory: 'Inventário',
+  tools: 'Ferramentas',
+  apis: 'APIs',
+  settings: 'Configurações'
+};
 
 /**
- * Orquestrador principal da interface Desktop (Renderer Process).
+ * Orquestrador principal da interface Desktop VTT (Renderer Process).
  */
 class AppController {
   private readonly api = new ApiClient();
   private readonly authShell = DomHelper.byId<HTMLElement>('auth-shell');
   private readonly appShell = DomHelper.byId<HTMLElement>('app-shell');
+  private readonly workspace = DomHelper.byId<HTMLElement>('vtt-workspace');
+  private readonly toggleLeftBtn = DomHelper.byId<HTMLButtonElement>('toggle-left-panel-btn');
+  private readonly toggleRightBtn = DomHelper.byId<HTMLButtonElement>('toggle-right-panel-btn');
+  private readonly closeRightBtn = DomHelper.byId<HTMLButtonElement>('close-right-panel-btn');
+
+  private readonly topbarCampaignName = DomHelper.byId<HTMLElement>('topbar-campaign-name');
+  private readonly topbarViewTitle = DomHelper.byId<HTMLElement>('topbar-view-title');
+  private readonly topbarCampaignStatus = DomHelper.byId<HTMLElement>('topbar-campaign-status');
+  private readonly topbarRolePill = DomHelper.byId<HTMLElement>('topbar-role-pill');
+
+  private readonly sidebarCampaignTitle = DomHelper.byId<HTMLElement>('sidebar-campaign-title');
+  private readonly sidebarCampaignMeta = DomHelper.byId<HTMLElement>('sidebar-campaign-meta');
   private readonly campaignSelect = DomHelper.byId<HTMLSelectElement>('global-campaign-select');
   private readonly userNameLabel = DomHelper.byId<HTMLElement>('current-user-name');
   private readonly userRoleBadge = DomHelper.byId<HTMLElement>('current-user-role');
@@ -24,43 +73,88 @@ class AppController {
   private readonly navContainer = DomHelper.byId<HTMLElement>('main-nav');
 
   private readonly authView: AuthView;
-  private readonly campaignView: CampaignView;
+  private readonly quickInfoPanel: QuickInfoPanel;
+  private readonly overviewView: OverviewView;
+  private readonly playersView: PlayersView;
   private readonly characterView: CharacterView;
+  private readonly journalView: JournalView;
   private readonly sessionView: SessionView;
   private readonly monsterView: MonsterView;
-  private readonly toolsApiView: ToolsApiView;
+  private readonly inventoryView: InventoryView;
+  private readonly toolsView: ToolsView;
+  private readonly apisView: ApisView;
+  private readonly settingsView: SettingsView;
 
   private currentUser: UserDTO | null = null;
   private campaigns: CampaignDTO[] = [];
   private players: PlayerDTO[] = [];
   private activeCampaignId: number | null = null;
-  private currentView: NavViewKey = 'campaigns';
+
+  private linkedPlayers: CampaignPlayerDTO[] = [];
+  private campaignCharacters: CharacterDTO[] = [];
+  private campaignSessions: SessionDTO[] = [];
+  private campaignLogs: NotificationLogDTO[] = [];
+
+  private currentView: NavViewKey = 'overview';
+  private layoutPrefs: LayoutPreferences = {
+    defaultLeftCollapsed: false,
+    defaultRightCollapsed: false
+  };
+  private leftCollapsed = false;
+  private rightCollapsed = false;
 
   constructor() {
     this.authView = new AuthView(this.api, (user) => {
       void this.enterAuthenticatedState(user);
     });
 
-    this.campaignView = new CampaignView(
-      this.api,
-      async (campaignId) => {
-        this.activeCampaignId = campaignId;
-        this.syncCampaignSelector();
-        await this.renderCurrentView();
-      },
-      async () => {
-        await this.reloadCoreData();
-        await this.renderCurrentView();
+    const navigate = (viewKey: string): void => {
+      if (this.isValidNavView(viewKey)) {
+        void this.switchView(viewKey);
       }
-    );
+    };
 
-    this.characterView = new CharacterView(this.api);
-    this.sessionView = new SessionView(this.api, async () => {
+    const openCharacterInventory = (characterId: number): void => {
+      this.inventoryView.setSelectedCharacterId(characterId);
+      void this.switchView('inventory');
+    };
+
+    const refreshAll = async (): Promise<void> => {
       await this.reloadCoreData();
       await this.renderCurrentView();
+    };
+
+    this.quickInfoPanel = new QuickInfoPanel(navigate);
+    this.overviewView = new OverviewView(this.api, {
+      onNavigate: navigate,
+      onOpenCharacterInventory: openCharacterInventory
     });
+    this.playersView = new PlayersView(this.api, refreshAll, navigate);
+    this.characterView = new CharacterView(this.api, openCharacterInventory, refreshAll);
+    this.journalView = new JournalView(navigate);
+    this.sessionView = new SessionView(this.api, refreshAll);
     this.monsterView = new MonsterView(this.api);
-    this.toolsApiView = new ToolsApiView(this.api);
+    this.inventoryView = new InventoryView(this.api, refreshAll);
+    this.toolsView = new ToolsView(this.api);
+    this.apisView = new ApisView(this.api);
+    this.settingsView = new SettingsView(this.api, {
+      onSelectCampaign: async (campaignId) => {
+        this.activeCampaignId = campaignId;
+        this.syncCampaignSelector();
+        await this.reloadActiveCampaignData();
+        this.syncCampaignChrome();
+        this.renderQuickInfo();
+        await this.renderCurrentView();
+      },
+      onDataChanged: refreshAll,
+      onLayoutPreferencesChanged: (prefs) => {
+        this.layoutPrefs = prefs;
+        this.saveLayoutPreferences(prefs);
+        this.leftCollapsed = prefs.defaultLeftCollapsed;
+        this.rightCollapsed = prefs.defaultRightCollapsed;
+        this.applyPanelStates();
+      }
+    });
 
     this.bindGlobalEvents();
   }
@@ -78,23 +172,61 @@ class AppController {
     }
   }
 
+  private isValidNavView(value: string): value is NavViewKey {
+    return Object.prototype.hasOwnProperty.call(VIEW_LABELS, value);
+  }
+
   private bindGlobalEvents(): void {
     this.logoutBtn.addEventListener('click', () => void this.handleLogout());
+
+    this.toggleLeftBtn.addEventListener('click', () => {
+      this.leftCollapsed = !this.leftCollapsed;
+      this.updateSavedPanelState();
+      this.applyPanelStates();
+    });
+
+    this.toggleRightBtn.addEventListener('click', () => {
+      this.rightCollapsed = !this.rightCollapsed;
+      this.updateSavedPanelState();
+      this.applyPanelStates();
+    });
+
+    this.closeRightBtn.addEventListener('click', () => {
+      this.rightCollapsed = true;
+      this.updateSavedPanelState();
+      this.applyPanelStates();
+    });
 
     this.campaignSelect.addEventListener('change', () => {
       const value = Number(this.campaignSelect.value);
       this.activeCampaignId = Number.isInteger(value) && value > 0 ? value : null;
-      void this.renderCurrentView();
+      void (async () => {
+        await this.reloadActiveCampaignData();
+        this.syncCampaignChrome();
+        this.renderQuickInfo();
+        await this.renderCurrentView();
+      })();
     });
 
     const navButtons = this.navContainer.querySelectorAll<HTMLButtonElement>('button[data-view]');
     navButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const target = btn.dataset.view as NavViewKey | undefined;
-        if (target) {
+        const target = btn.dataset.view;
+        if (target && this.isValidNavView(target)) {
+          if (window.innerWidth <= 991) {
+            this.leftCollapsed = true;
+            this.applyPanelStates();
+          }
           void this.switchView(target);
         }
       });
+    });
+
+    window.addEventListener('resize', () => {
+      if (window.innerWidth <= 991 && !this.leftCollapsed && !this.rightCollapsed) {
+        this.rightCollapsed = true;
+        this.applyPanelStates();
+      }
     });
   }
 
@@ -103,6 +235,10 @@ class AppController {
     this.campaigns = [];
     this.players = [];
     this.activeCampaignId = null;
+    this.linkedPlayers = [];
+    this.campaignCharacters = [];
+    this.campaignSessions = [];
+    this.campaignLogs = [];
     this.appShell.classList.add('d-none');
     this.authShell.classList.remove('d-none');
     this.authView.switchMode('login');
@@ -112,13 +248,78 @@ class AppController {
     this.currentUser = user;
     this.userNameLabel.textContent = user.username;
     this.userRoleBadge.textContent = user.role;
-    this.userRoleBadge.className = `badge ${user.role === 'DM' ? 'text-bg-warning' : 'text-bg-info'}`;
+    this.userRoleBadge.className = `vtt-badge ${
+      user.role === 'DM' ? 'vtt-badge-gold' : 'vtt-badge-info'
+    }`;
+
+    this.topbarRolePill.textContent = user.role === 'DM' ? 'Mestre (DM)' : 'Jogador (PLAYER)';
+    this.topbarRolePill.className = `vtt-badge d-none d-md-inline-flex ${
+      user.role === 'DM' ? 'vtt-badge-gold' : 'vtt-badge-info'
+    }`;
+
+    this.layoutPrefs = this.loadLayoutPreferences(user.id);
+    if (window.innerWidth <= 991) {
+      this.leftCollapsed = true;
+      this.rightCollapsed = true;
+    } else {
+      this.leftCollapsed = this.layoutPrefs.defaultLeftCollapsed;
+      this.rightCollapsed = this.layoutPrefs.defaultRightCollapsed;
+    }
+    this.applyPanelStates();
 
     this.authShell.classList.add('d-none');
     this.appShell.classList.remove('d-none');
 
     await this.reloadCoreData();
-    await this.switchView('campaigns');
+    await this.switchView('overview');
+  }
+
+  private loadLayoutPreferences(userId: number): LayoutPreferences {
+    const key = `vtt_layout_prefs_u${userId}`;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) {
+        return { defaultLeftCollapsed: false, defaultRightCollapsed: false };
+      }
+      const parsed = JSON.parse(raw) as Partial<LayoutPreferences>;
+      return {
+        defaultLeftCollapsed: Boolean(parsed.defaultLeftCollapsed),
+        defaultRightCollapsed: Boolean(parsed.defaultRightCollapsed)
+      };
+    } catch {
+      return { defaultLeftCollapsed: false, defaultRightCollapsed: false };
+    }
+  }
+
+  private saveLayoutPreferences(prefs: LayoutPreferences): void {
+    if (!this.currentUser) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(`vtt_layout_prefs_u${this.currentUser.id}`, JSON.stringify(prefs));
+    } catch {
+      // Ignora erro de armazenamento local
+    }
+  }
+
+  private updateSavedPanelState(): void {
+    if (window.innerWidth > 991) {
+      this.layoutPrefs = {
+        defaultLeftCollapsed: this.leftCollapsed,
+        defaultRightCollapsed: this.rightCollapsed
+      };
+      this.saveLayoutPreferences(this.layoutPrefs);
+      if (this.currentView === 'settings') {
+        void this.renderCurrentView();
+      }
+    }
+  }
+
+  private applyPanelStates(): void {
+    this.workspace.classList.toggle('left-collapsed', this.leftCollapsed);
+    this.workspace.classList.toggle('right-collapsed', this.rightCollapsed);
+    this.toggleLeftBtn.setAttribute('aria-expanded', String(!this.leftCollapsed));
+    this.toggleRightBtn.setAttribute('aria-expanded', String(!this.rightCollapsed));
   }
 
   private async reloadCoreData(): Promise<void> {
@@ -142,6 +343,32 @@ class AppController {
     }
 
     this.syncCampaignSelector();
+    await this.reloadActiveCampaignData();
+    this.syncCampaignChrome();
+    this.renderQuickInfo();
+  }
+
+  private async reloadActiveCampaignData(): Promise<void> {
+    if (!this.activeCampaignId) {
+      this.linkedPlayers = [];
+      this.campaignCharacters = [];
+      this.campaignSessions = [];
+      this.campaignLogs = [];
+      return;
+    }
+
+    const campId = this.activeCampaignId;
+    const [linkedPlayers, characters, sessions, logs] = await Promise.all([
+      this.api.listCampaignPlayers(campId).catch(() => [] as CampaignPlayerDTO[]),
+      this.api.listCharactersByCampaign(campId).catch(() => [] as CharacterDTO[]),
+      this.api.listSessionsByCampaign(campId).catch(() => [] as SessionDTO[]),
+      this.api.listWhatsAppLogs(campId).catch(() => [] as NotificationLogDTO[])
+    ]);
+
+    this.linkedPlayers = linkedPlayers;
+    this.campaignCharacters = characters;
+    this.campaignSessions = sessions;
+    this.campaignLogs = logs;
   }
 
   private syncCampaignSelector(): void {
@@ -170,6 +397,45 @@ class AppController {
     }
   }
 
+  private syncCampaignChrome(): void {
+    const active = this.campaigns.find((c) => c.id === this.activeCampaignId) ?? null;
+
+    if (!active) {
+      this.topbarCampaignName.textContent = 'Nenhuma campanha ativa';
+      this.topbarCampaignStatus.textContent = 'SEM MESA';
+      this.topbarCampaignStatus.className = 'vtt-badge vtt-badge-neutral d-none d-sm-inline-flex';
+      this.sidebarCampaignTitle.textContent = 'Selecione uma Mesa';
+      this.sidebarCampaignMeta.textContent = 'Sem campanha selecionada';
+    } else {
+      this.topbarCampaignName.textContent = active.name;
+      this.topbarCampaignStatus.textContent = active.status;
+      this.topbarCampaignStatus.className = `${DomHelper.getStatusBadgeClass(
+        active.status
+      )} d-none d-sm-inline-flex`;
+      this.sidebarCampaignTitle.textContent = active.name;
+      this.sidebarCampaignMeta.textContent = `${active.systemVersion} • ${this.linkedPlayers.length} jogador(es)`;
+    }
+
+    this.topbarViewTitle.textContent = VIEW_LABELS[this.currentView];
+  }
+
+  private renderQuickInfo(): void {
+    if (!this.currentUser) {
+      return;
+    }
+    const activeCampaign =
+      this.campaigns.find((c) => c.id === this.activeCampaignId) ?? null;
+
+    this.quickInfoPanel.render({
+      currentUser: this.currentUser,
+      activeCampaign,
+      linkedPlayers: this.linkedPlayers,
+      characters: this.campaignCharacters,
+      sessions: this.campaignSessions,
+      logs: this.campaignLogs
+    });
+  }
+
   private async switchView(view: NavViewKey): Promise<void> {
     this.currentView = view;
 
@@ -179,17 +445,23 @@ class AppController {
     });
 
     const viewIds: Record<NavViewKey, string> = {
-      campaigns: 'view-campaigns',
+      overview: 'view-overview',
+      players: 'view-players',
       characters: 'view-characters',
+      journal: 'view-journal',
       sessions: 'view-sessions',
       monsters: 'view-monsters',
-      tools: 'view-tools'
+      inventory: 'view-inventory',
+      tools: 'view-tools',
+      apis: 'view-apis',
+      settings: 'view-settings'
     };
 
     for (const [key, id] of Object.entries(viewIds)) {
       DomHelper.byId<HTMLElement>(id).classList.toggle('d-none', key !== view);
     }
 
+    this.syncCampaignChrome();
     await this.renderCurrentView();
   }
 
@@ -203,12 +475,25 @@ class AppController {
     const activeCampaignName = activeCampaign?.name ?? '';
 
     switch (this.currentView) {
-      case 'campaigns':
-        await this.campaignView.render({
+      case 'overview':
+        await this.overviewView.render({
           currentUser: this.currentUser,
           campaigns: this.campaigns,
+          activeCampaign,
+          linkedPlayers: this.linkedPlayers,
+          characters: this.campaignCharacters,
+          sessions: this.campaignSessions,
+          logs: this.campaignLogs
+        });
+        break;
+
+      case 'players':
+        await this.playersView.render({
+          currentUser: this.currentUser,
+          activeCampaign,
           players: this.players,
-          activeCampaignId: this.activeCampaignId
+          linkedPlayers: this.linkedPlayers,
+          characters: this.campaignCharacters
         });
         break;
 
@@ -221,11 +506,21 @@ class AppController {
         });
         break;
 
+      case 'journal':
+        this.journalView.render({
+          currentUser: this.currentUser,
+          activeCampaign,
+          sessions: this.campaignSessions,
+          characters: this.campaignCharacters
+        });
+        break;
+
       case 'sessions':
         await this.sessionView.render({
           currentUser: this.currentUser,
           activeCampaignId: this.activeCampaignId,
-          activeCampaignName
+          activeCampaignName,
+          activeCampaignNextSession: activeCampaign?.nextSessionAt ?? null
         });
         break;
 
@@ -237,8 +532,35 @@ class AppController {
         });
         break;
 
+      case 'inventory':
+        await this.inventoryView.render({
+          currentUser: this.currentUser,
+          activeCampaignId: this.activeCampaignId,
+          activeCampaignName,
+          characters: this.campaignCharacters,
+          players: this.players
+        });
+        break;
+
       case 'tools':
-        await this.toolsApiView.render(this.currentUser);
+        await this.toolsView.render(this.currentUser);
+        break;
+
+      case 'apis':
+        await this.apisView.render({
+          currentUser: this.currentUser,
+          activeCampaign,
+          logs: this.campaignLogs
+        });
+        break;
+
+      case 'settings':
+        await this.settingsView.render({
+          currentUser: this.currentUser,
+          campaigns: this.campaigns,
+          activeCampaignId: this.activeCampaignId,
+          layoutPreferences: this.layoutPrefs
+        });
         break;
     }
   }

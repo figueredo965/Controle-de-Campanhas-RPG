@@ -1,0 +1,541 @@
+import type {
+  AdventureAtmosphereDTO,
+  CampaignDTO,
+  DndApiSearchResult,
+  DndSearchCategory,
+  NotificationLogDTO,
+  TranslationResult,
+  UserDTO
+} from '../../shared/types';
+import { ApiClient } from '../services/ApiClient.js';
+import { DomHelper } from '../utils/DomHelper.js';
+
+export interface ApisViewState {
+  currentUser: UserDTO;
+  activeCampaign: CampaignDTO | null;
+  logs: NotificationLogDTO[];
+}
+
+/**
+ * View dedicada às 4 APIs Externas:
+ * consulta detalhada D&D 5e (RF08), tradutor EN→PT-BR (RF09),
+ * clima/ambientação Open-Meteo (RF11) e histórico de logs WhatsApp (RF10).
+ */
+export class ApisView {
+  private readonly container = DomHelper.byId<HTMLDivElement>('view-apis');
+  private readonly api: ApiClient;
+
+  private searchCategory: DndSearchCategory = 'spells';
+  private searchQuery = '';
+  private dndResults: DndApiSearchResult[] = [];
+  private detailedResult: DndApiSearchResult | null = null;
+  private lastTranslation: TranslationResult | null = null;
+  private lastAtmosphere: AdventureAtmosphereDTO | null = null;
+  private lastState: ApisViewState | null = null;
+
+  constructor(api: ApiClient) {
+    this.api = api;
+  }
+
+  public async render(state: ApisViewState): Promise<void> {
+    this.lastState = state;
+    DomHelper.clear(this.container);
+
+    this.container.appendChild(
+      DomHelper.createSectionHeader(
+        'Integrações & APIs da Mesa',
+        'Consulta D&D 5e, tradução EN→PT-BR em tempo real, ambientação climática e logs WhatsApp.',
+        'bi-globe2'
+      )
+    );
+
+    const grid = DomHelper.createElement('div', { className: 'row g-4' });
+    const leftCol = DomHelper.createElement('div', { className: 'col-12 col-xl-7 vstack gap-4' });
+    const rightCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-4' });
+
+    leftCol.appendChild(this.buildDndRulesCard());
+    leftCol.appendChild(this.buildTranslationCard());
+
+    rightCol.appendChild(this.buildAtmosphereCard());
+    rightCol.appendChild(this.buildWhatsAppLogsCard(state));
+
+    grid.append(leftCol, rightCol);
+    this.container.appendChild(grid);
+  }
+
+  private buildDndRulesCard(): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-book-half'), 'Consulta D&D 5e (dnd5eapi.co)']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: 'RF08'
+          })
+        ]
+      })
+    );
+
+    const form = DomHelper.createElement('form', { className: 'row g-2 mb-3' });
+    const catSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    for (const [val, label] of [
+      ['spells', 'Magias'],
+      ['monsters', 'Monstros'],
+      ['equipment', 'Equipamentos']
+    ] as const) {
+      const opt = DomHelper.createElement('option', { text: label, attrs: { value: val } });
+      if (this.searchCategory === val) {
+        opt.selected = true;
+      }
+      catSelect.appendChild(opt);
+    }
+
+    const queryIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', placeholder: 'Ex.: fireball, goblin, longsword...' }
+    });
+    queryIn.value = this.searchQuery;
+
+    const searchBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm w-100',
+      attrs: { type: 'submit' },
+      children: [DomHelper.icon('bi-search', 'me-1'), 'Consultar']
+    });
+
+    const catCol = DomHelper.createElement('div', { className: 'col-12 col-sm-4' });
+    catCol.appendChild(catSelect);
+    const qCol = DomHelper.createElement('div', { className: 'col-8 col-sm-5' });
+    qCol.appendChild(queryIn);
+    const bCol = DomHelper.createElement('div', { className: 'col-4 col-sm-3' });
+    bCol.appendChild(searchBtn);
+    form.append(catCol, qCol, bCol);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.searchCategory = catSelect.value as DndSearchCategory;
+      this.searchQuery = queryIn.value;
+      void (async () => {
+        try {
+          searchBtn.disabled = true;
+          this.detailedResult = null;
+          this.dndResults = await this.api.searchDnd(this.searchCategory, this.searchQuery);
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(error instanceof Error ? error.message : 'Erro na API D&D 5e.', 'danger');
+        } finally {
+          searchBtn.disabled = false;
+        }
+      })();
+    });
+
+    card.appendChild(form);
+
+    if (this.detailedResult) {
+      card.appendChild(this.buildDetailedResultBox(this.detailedResult));
+    }
+
+    if (this.dndResults.length === 0) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: 'Pesquise magias, monstros ou equipamentos em inglês para inspecionar estatísticas e traduzir descrições.'
+        })
+      );
+      return card;
+    }
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+    for (const item of this.dndResults.slice(0, 8)) {
+      const descText = this.extractDndDescription(item);
+
+      const box = DomHelper.createElement('div', {
+        className: 'vtt-subcard p-2 px-3',
+        children: [
+          DomHelper.createElement('div', {
+            className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-1',
+            children: [
+              DomHelper.createElement('strong', { className: 'small text-gold', text: item.name }),
+              DomHelper.createElement('span', { className: 'vtt-badge vtt-badge-neutral', text: item.category })
+            ]
+          }),
+          DomHelper.createElement('div', { className: 'xsmall vtt-muted mb-2', text: item.summary }),
+          descText
+            ? DomHelper.createElement('p', {
+                className: 'xsmall rpg-pre mb-2',
+                text: descText.length > 360 ? `${descText.slice(0, 360)}…` : descText
+              })
+            : null
+        ]
+      });
+
+      const acts = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2' });
+
+      const detailBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm xsmall',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-eye', 'me-1'), 'Ver Detalhes']
+      });
+      detailBtn.addEventListener('click', () => void this.loadDetail(item));
+
+      const trBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm xsmall',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-translate', 'me-1'), 'Enviar p/ Tradutor']
+      });
+      trBtn.addEventListener('click', () => {
+        void this.runTranslation(descText || `${item.name}: ${item.summary}`);
+      });
+
+      acts.append(detailBtn, trBtn);
+      box.appendChild(acts);
+      list.appendChild(box);
+    }
+
+    card.appendChild(list);
+    return card;
+  }
+
+  private buildDetailedResultBox(item: DndApiSearchResult): HTMLElement {
+    const raw = item.rawDetails;
+    const details = DomHelper.createElement('div', {
+      className: 'vtt-statblock is-npc mb-3'
+    });
+
+    const closeBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm xsmall',
+      attrs: { type: 'button' },
+      text: 'Fechar'
+    });
+    closeBtn.addEventListener('click', () => {
+      this.detailedResult = null;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+
+    details.appendChild(
+      DomHelper.createElement('div', {
+        className: 'd-flex justify-content-between align-items-start gap-2 mb-2',
+        children: [
+          DomHelper.createElement('div', {
+            children: [
+              DomHelper.createElement('div', { className: 'fw-bold text-gold', text: item.name }),
+              DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: item.summary })
+            ]
+          }),
+          closeBtn
+        ]
+      })
+    );
+
+    const facts: string[] = [];
+    if (typeof raw.level === 'number') facts.push(`Nível: ${raw.level}`);
+    if (typeof raw.casting_time === 'string') facts.push(`Conjuração: ${raw.casting_time}`);
+    if (typeof raw.range === 'string') facts.push(`Alcance: ${raw.range}`);
+    if (typeof raw.duration === 'string') facts.push(`Duração: ${raw.duration}`);
+    if (typeof raw.challenge_rating !== 'undefined') facts.push(`ND: ${String(raw.challenge_rating)}`);
+    if (typeof raw.hit_points === 'number') facts.push(`PV: ${raw.hit_points}`);
+    if (typeof raw.weight === 'number') facts.push(`Peso: ${raw.weight} lb`);
+
+    if (facts.length > 0) {
+      details.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall text-gold mb-2',
+          text: facts.join(' • ')
+        })
+      );
+    }
+
+    const fullText = this.extractDndDescription(item);
+    if (fullText) {
+      details.appendChild(
+        DomHelper.createElement('p', {
+          className: 'small rpg-pre mb-2',
+          text: fullText.slice(0, 1400)
+        })
+      );
+    }
+
+    const trFullBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold-outline btn-sm xsmall',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-translate', 'me-1'), 'Traduzir Descrição Completa']
+    });
+    trFullBtn.addEventListener('click', () => {
+      void this.runTranslation(fullText || `${item.name}: ${item.summary}`);
+    });
+    details.appendChild(trFullBtn);
+
+    return details;
+  }
+
+  private extractDndDescription(item: DndApiSearchResult): string {
+    const raw = item.rawDetails;
+    if (Array.isArray(raw.desc)) {
+      return (raw.desc as unknown[]).map(String).join('\n');
+    }
+    if (Array.isArray(raw.actions)) {
+      return (raw.actions as Array<Record<string, unknown>>)
+        .slice(0, 5)
+        .map((a) => `${String(a.name ?? 'Ação')}: ${String(a.desc ?? '')}`)
+        .join('\n');
+    }
+    return '';
+  }
+
+  private buildTranslationCard(): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-translate'), 'Tradutor EN → PT-BR (MyMemory)']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: 'RF09'
+          })
+        ]
+      })
+    );
+
+    const inputArea = DomHelper.createElement('textarea', {
+      className: 'form-control form-control-sm mb-2',
+      attrs: {
+        rows: '3',
+        maxlength: '5000',
+        placeholder: 'Cole descrições de magias, monstros ou equipamentos em inglês...'
+      }
+    });
+    inputArea.value = this.lastTranslation?.originalText ?? '';
+
+    const translateBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm mb-3',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-translate', 'me-1'), 'Traduzir para Português']
+    });
+    translateBtn.addEventListener('click', () => void this.runTranslation(inputArea.value));
+
+    card.append(inputArea, translateBtn);
+
+    if (this.lastTranslation) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-3',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'xsmall vtt-muted mb-1',
+              text: `Provedor: ${this.lastTranslation.provider}`
+            }),
+            DomHelper.createElement('div', {
+              className: 'small rpg-pre',
+              text: this.lastTranslation.translatedText
+            })
+          ]
+        })
+      );
+    }
+
+    return card;
+  }
+
+  private buildAtmosphereCard(): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-cloud-sun-fill'), 'Ambientação Climática (Open-Meteo)']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: 'RF11'
+          })
+        ]
+      })
+    );
+
+    const form = DomHelper.createElement('form', { className: 'input-group input-group-sm mb-3' });
+    const cityIn = DomHelper.createElement('input', {
+      className: 'form-control',
+      attrs: {
+        type: 'text',
+        required: 'true',
+        maxlength: '120',
+        placeholder: 'Cidade real (ex.: Curitiba, Londres, Reykjavik)...'
+      }
+    });
+    const weatherBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold-outline',
+      attrs: { type: 'submit' },
+      text: 'Gerar Clima'
+    });
+    form.append(cityIn, weatherBtn);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void (async () => {
+        try {
+          weatherBtn.disabled = true;
+          this.lastAtmosphere = await this.api.getAtmosphere(cityIn.value);
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao consultar clima.', 'danger');
+        } finally {
+          weatherBtn.disabled = false;
+        }
+      })();
+    });
+
+    card.appendChild(form);
+
+    if (this.lastAtmosphere) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-3',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'small fw-bold text-gold mb-1',
+              text: `${this.lastAtmosphere.locationName} • ${this.lastAtmosphere.temperatureC}°C • Vento ${this.lastAtmosphere.windSpeedKmh} km/h`
+            }),
+            DomHelper.createElement('div', {
+              className: 'xsmall vtt-muted mb-2',
+              text: `Condição: ${this.lastAtmosphere.weatherDescriptionPt}`
+            }),
+            DomHelper.createElement('p', {
+              className: 'small rpg-pre mb-0',
+              text: this.lastAtmosphere.rpgHook
+            })
+          ]
+        })
+      );
+    } else {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: 'Consulte o clima de uma localidade real para gerar um gancho narrativo imediato.'
+        })
+      );
+    }
+
+    return card;
+  }
+
+  private buildWhatsAppLogsCard(state: ApisViewState): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-whatsapp'), 'Logs WhatsApp da Campanha']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: state.activeCampaign ? `${state.logs.length} log(s)` : 'RF10'
+          })
+        ]
+      })
+    );
+
+    if (!state.activeCampaign) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: 'Selecione uma campanha para visualizar o histórico de notificações enviadas.'
+        })
+      );
+      return card;
+    }
+
+    if (state.logs.length === 0) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: `Nenhum aviso WhatsApp registrado em "${state.activeCampaign.name}".`
+        })
+      );
+      return card;
+    }
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+    for (const log of state.logs.slice(0, 12)) {
+      list.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-2 px-3',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'd-flex justify-content-between align-items-center gap-2',
+              children: [
+                DomHelper.createElement('strong', {
+                  className: 'small text-truncate',
+                  text: log.playerName ?? log.recipientPhone
+                }),
+                DomHelper.createElement('span', {
+                  className: DomHelper.getStatusBadgeClass(log.status),
+                  text: log.status
+                })
+              ]
+            }),
+            DomHelper.createElement('div', {
+              className: 'xsmall vtt-muted text-truncate',
+              text: `${DomHelper.formatDateTime(log.sentAt)} • ${log.responseInfo}`
+            }),
+            DomHelper.createElement('div', {
+              className: 'xsmall mt-1 text-truncate',
+              text: log.message
+            })
+          ]
+        })
+      );
+    }
+
+    card.appendChild(list);
+    return card;
+  }
+
+  private async loadDetail(item: DndApiSearchResult): Promise<void> {
+    try {
+      this.detailedResult = await this.api.getDndDetail(item.category, item.index);
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao carregar detalhes.', 'danger');
+    }
+  }
+
+  private async runTranslation(text: string): Promise<void> {
+    if (!text.trim()) {
+      DomHelper.showToast('Informe um texto em inglês para traduzir.', 'warning');
+      return;
+    }
+    try {
+      this.lastTranslation = await this.api.translateEnToPt(text.slice(0, 5000));
+      DomHelper.showToast('Texto traduzido para PT-BR!', 'success');
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao traduzir texto.', 'danger');
+    }
+  }
+}

@@ -15,7 +15,8 @@ export interface MonsterViewState {
 }
 
 /**
- * View de Monstros, NPCs e Combate com importação da API D&D 5e e tradução (RF07, RF08 e RF09).
+ * View de Monstros e NPCs com visual de statblock D&D 5e, filtro + busca,
+ * formulário sob demanda, importação via API D&D 5e e tradução EN→PT-BR (RF07, RF08 e RF09).
  */
 export class MonsterView {
   private readonly container = DomHelper.byId<HTMLDivElement>('view-monsters');
@@ -23,6 +24,8 @@ export class MonsterView {
 
   private monsters: MonsterNpcDTO[] = [];
   private filterType: 'ALL' | EntityType = 'ALL';
+  private searchTerm = '';
+  private showForm = false;
   private editingMonsterId: number | null = null;
   private importDraft: Partial<MonsterNpcInput> | null = null;
   private apiSuggestions: DndApiSearchResult[] = [];
@@ -36,29 +39,55 @@ export class MonsterView {
     this.lastState = state;
     DomHelper.clear(this.container);
 
-    const header = DomHelper.createElement('div', {
-      className: 'mb-4',
-      children: [
-        DomHelper.createElement('h2', {
-          className: 'h4 fw-bold text-gold mb-1',
-          text: 'Bestiário de Monstros & NPCs'
-        }),
-        DomHelper.createElement('p', {
-          className: 'text-secondary small mb-0',
-          text: state.activeCampaignId
-            ? `Campanha ativa: ${state.activeCampaignName}`
-            : 'Selecione uma campanha na barra lateral para acessar o bestiário.'
-        })
-      ]
-    });
-    this.container.appendChild(header);
+    const isDm = state.currentUser.role === 'DM';
+    const isFormOpen = this.showForm || this.editingMonsterId !== null || this.importDraft !== null;
+    const actions: HTMLElement[] = [];
+
+    if (isDm && state.activeCampaignId) {
+      const toggleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [
+          DomHelper.icon(isFormOpen ? 'bi-x-lg' : 'bi-plus-lg', 'me-1'),
+          isFormOpen ? 'Fechar Formulário' : 'Novo Monstro / NPC'
+        ]
+      });
+      toggleBtn.addEventListener('click', () => {
+        if (isFormOpen) {
+          this.showForm = false;
+          this.editingMonsterId = null;
+          this.importDraft = null;
+          this.apiSuggestions = [];
+        } else {
+          this.showForm = true;
+        }
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+      actions.push(toggleBtn);
+    }
+
+    this.container.appendChild(
+      DomHelper.createSectionHeader(
+        'Bestiário de Monstros & NPCs',
+        state.activeCampaignId
+          ? isDm
+            ? `Mesa ativa: ${state.activeCampaignName} • Statblocks de combate, importação 5e e tradução.`
+            : `Mesa ativa: ${state.activeCampaignName} • Consulta de criaturas e NPCs da aventura.`
+          : 'Selecione uma campanha na barra lateral para acessar o bestiário.',
+        'bi-shield-shaded',
+        actions
+      )
+    );
 
     if (!state.activeCampaignId) {
       this.container.appendChild(
-        DomHelper.createElement('div', {
-          className: 'alert alert-secondary small',
-          text: 'Nenhuma campanha selecionada.'
-        })
+        DomHelper.createEmptyState(
+          'bi-shield-shaded',
+          'Nenhuma campanha selecionada',
+          'Selecione ou crie uma campanha para consultar monstros e NPCs da mesa.'
+        )
       );
       return;
     }
@@ -68,209 +97,327 @@ export class MonsterView {
     } catch (error) {
       this.container.appendChild(
         DomHelper.createElement('div', {
-          className: 'alert alert-danger small',
+          className: 'alert vtt-alert-danger small',
           text: error instanceof Error ? error.message : 'Erro ao carregar bestiário.'
         })
       );
       return;
     }
 
-    const isDm = state.currentUser.role === 'DM';
-    const row = DomHelper.createElement('div', { className: 'row g-4' });
-    const listCol = DomHelper.createElement('div', {
-      className: isDm ? 'col-12 col-xl-7 vstack gap-3' : 'col-12 vstack gap-3'
-    });
-
-    listCol.appendChild(this.buildMonsterListCard(isDm));
-    row.appendChild(listCol);
-
-    if (isDm) {
-      const formCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-3' });
-      formCol.appendChild(this.buildApiImportCard());
+    if (isDm && isFormOpen) {
+      const formGrid = DomHelper.createElement('div', { className: 'row g-4 mb-4' });
+      const importCol = DomHelper.createElement('div', { className: 'col-12 col-xl-4' });
+      const formCol = DomHelper.createElement('div', { className: 'col-12 col-xl-8' });
+      importCol.appendChild(this.buildApiImportCard());
       formCol.appendChild(this.buildMonsterFormCard(state.activeCampaignId));
-      row.appendChild(formCol);
+      formGrid.append(importCol, formCol);
+      this.container.appendChild(formGrid);
     }
 
-    this.container.appendChild(row);
+    this.container.appendChild(this.buildFilterBar(isDm));
+    this.container.appendChild(this.buildMonsterListHost(isDm));
   }
 
-  private buildMonsterListCard(isDm: boolean): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+  private buildFilterBar(isDm: boolean): HTMLElement {
+    const bar = DomHelper.createElement('div', {
+      className: 'vtt-card p-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2'
+    });
 
-    const topBar = DomHelper.createElement('div', {
-      className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-3',
-      children: [
-        DomHelper.createElement('h3', {
-          className: 'h6 fw-bold mb-0',
-          children: [DomHelper.icon('bi-bug-fill', 'me-2 text-danger'), 'Criaturas & Elenco']
-        })
-      ]
+    const leftControls = DomHelper.createElement('div', {
+      className: 'd-flex flex-wrap align-items-center gap-2 flex-grow-1'
     });
 
     const filterGroup = DomHelper.createElement('div', { className: 'btn-group btn-group-sm' });
-    for (const opt of [
+    for (const [val, label] of [
       ['ALL', 'Todos'],
       ['MONSTER', 'Monstros'],
       ['NPC', 'NPCs']
     ] as const) {
       const btn = DomHelper.createElement('button', {
-        className: `btn ${this.filterType === opt[0] ? 'btn-warning' : 'btn-outline-secondary'}`,
+        className: `btn ${this.filterType === val ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
         attrs: { type: 'button' },
-        text: opt[1]
+        text: label
       });
       btn.addEventListener('click', () => {
-        this.filterType = opt[0];
+        this.filterType = val;
         if (this.lastState) {
           void this.render(this.lastState);
         }
       });
       filterGroup.appendChild(btn);
     }
-    topBar.appendChild(filterGroup);
-    body.appendChild(topBar);
 
-    const visible =
-      this.filterType === 'ALL'
-        ? this.monsters
-        : this.monsters.filter((m) => m.entityType === this.filterType);
+    const searchIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: {
+        type: 'search',
+        placeholder: 'Buscar por nome, tipo de criatura, tendência ou ND...'
+      }
+    });
+    searchIn.style.maxWidth = '320px';
+    searchIn.value = this.searchTerm;
+    searchIn.addEventListener('input', () => {
+      this.searchTerm = searchIn.value;
+      const host = this.container.querySelector('#monster-cards-host');
+      if (host) {
+        host.replaceWith(this.buildMonsterListHost(isDm));
+      }
+      const badge = this.container.querySelector('#monster-count-badge');
+      if (badge) {
+        badge.textContent = `${this.getFilteredMonsters().length} de ${this.monsters.length}`;
+      }
+    });
 
+    leftControls.append(filterGroup, searchIn);
+
+    const countBadge = DomHelper.createElement('span', {
+      className: 'vtt-badge vtt-badge-neutral',
+      attrs: { id: 'monster-count-badge' },
+      text: `${this.getFilteredMonsters().length} de ${this.monsters.length}`
+    });
+
+    bar.append(leftControls, countBadge);
+    return bar;
+  }
+
+  private getFilteredMonsters(): MonsterNpcDTO[] {
+    const term = this.searchTerm.trim().toLowerCase();
+    return this.monsters.filter((m) => {
+      if (this.filterType !== 'ALL' && m.entityType !== this.filterType) {
+        return false;
+      }
+      if (!term) {
+        return true;
+      }
+      return (
+        m.name.toLowerCase().includes(term) ||
+        m.creatureType.toLowerCase().includes(term) ||
+        m.alignment.toLowerCase().includes(term) ||
+        m.challengeRating.toLowerCase().includes(term) ||
+        m.size.toLowerCase().includes(term)
+      );
+    });
+  }
+
+  private buildMonsterListHost(isDm: boolean): HTMLElement {
+    const host = DomHelper.createElement('div', {
+      attrs: { id: 'monster-cards-host' }
+    });
+
+    const visible = this.getFilteredMonsters();
     if (visible.length === 0) {
-      body.appendChild(
+      const actionEl =
+        isDm && this.monsters.length === 0
+          ? (() => {
+              const btn = DomHelper.createElement('button', {
+                className: 'btn btn-vtt-gold btn-sm',
+                attrs: { type: 'button' },
+                children: [DomHelper.icon('bi-plus-lg', 'me-1'), 'Cadastrar Primeira Criatura']
+              });
+              btn.addEventListener('click', () => {
+                this.showForm = true;
+                if (this.lastState) {
+                  void this.render(this.lastState);
+                }
+              });
+              return btn;
+            })()
+          : undefined;
+
+      host.appendChild(
+        DomHelper.createEmptyState(
+          'bi-shield-exclamation',
+          this.monsters.length === 0
+            ? 'Bestiário vazio nesta campanha'
+            : 'Nenhuma criatura encontrada no filtro',
+          this.monsters.length === 0
+            ? isDm
+              ? 'Adicione monstros ou NPCs manualmente ou importe direto da API D&D 5e.'
+              : 'O Mestre ainda não publicou criaturas ou NPCs nesta campanha.'
+            : 'Ajuste o tipo ou o termo de busca para visualizar mais registros.',
+          actionEl
+        )
+      );
+      return host;
+    }
+
+    const grid = DomHelper.createElement('div', { className: 'row g-3' });
+    for (const m of visible) {
+      const col = DomHelper.createElement('div', { className: 'col-12 col-xxl-6' });
+      col.appendChild(this.buildStatblockCard(m, isDm));
+      grid.appendChild(col);
+    }
+
+    host.appendChild(grid);
+    return host;
+  }
+
+  private buildStatblockCard(m: MonsterNpcDTO, isDm: boolean): HTMLElement {
+    const isNpc = m.entityType === 'NPC';
+    const card = DomHelper.createElement('article', {
+      className: `vtt-statblock h-100 d-flex flex-column ${isNpc ? 'is-npc' : ''}`
+    });
+
+    // Cabeçalho do Statblock
+    const header = DomHelper.createElement('div', {
+      className: 'd-flex flex-wrap justify-content-between align-items-start gap-2',
+      children: [
         DomHelper.createElement('div', {
-          className: 'alert alert-secondary mb-0 small',
-          text: 'Nenhuma criatura ou NPC cadastrado neste filtro.'
+          className: 'min-w-0',
+          children: [
+            DomHelper.createElement('h3', {
+              className: 'h5 vtt-title text-gold mb-0',
+              text: m.name
+            }),
+            DomHelper.createElement('div', {
+              className: 'xsmall vtt-muted fst-italic',
+              text: `${m.size} ${m.creatureType}${m.alignment ? `, ${m.alignment}` : ''}`
+            })
+          ]
+        }),
+        DomHelper.createElement('div', {
+          className: 'd-flex flex-wrap gap-1 flex-shrink-0',
+          children: [
+            DomHelper.createElement('span', {
+              className: isNpc ? 'vtt-badge vtt-badge-gold' : 'vtt-badge vtt-badge-danger',
+              text: isNpc ? 'NPC' : 'MONSTRO'
+            }),
+            DomHelper.createElement('span', {
+              className: 'vtt-badge vtt-badge-neutral',
+              text: `ND ${m.challengeRating}`
+            })
+          ]
+        })
+      ]
+    });
+
+    card.appendChild(header);
+    card.appendChild(DomHelper.createElement('hr', { className: 'vtt-statblock-divider' }));
+
+    // Linha de Combate (CA, PV, Dados de Vida, Deslocamento)
+    const vitals = DomHelper.createElement('div', {
+      className: 'row g-2 small',
+      children: [
+        this.statLine('Classe de Armadura', String(m.armorClass), 'col-6 col-sm-4'),
+        this.statLine('Pontos de Vida', `${m.hitPoints} (${m.hitDice || '—'})`, 'col-6 col-sm-4'),
+        this.statLine('Deslocamento', m.speed || '30 ft.', 'col-12 col-sm-4')
+      ]
+    });
+    card.appendChild(vitals);
+    card.appendChild(DomHelper.createElement('hr', { className: 'vtt-statblock-divider' }));
+
+    // Grid de Atributos e Modificadores
+    card.appendChild(DomHelper.createAbilityGrid(m));
+    card.appendChild(DomHelper.createElement('hr', { className: 'vtt-statblock-divider' }));
+
+    // Ações e Habilidades
+    const actionsSection = DomHelper.createElement('div', { className: 'mb-2 flex-grow-1' });
+    actionsSection.appendChild(
+      DomHelper.createElement('div', {
+        className: 'xsmall text-uppercase fw-bold text-gold mb-1',
+        text: 'Ações & Habilidades'
+      })
+    );
+    actionsSection.appendChild(
+      DomHelper.createElement('p', {
+        className: 'small rpg-pre mb-0',
+        text: m.actionsSummary || 'Nenhuma ação especial registrada.'
+      })
+    );
+    card.appendChild(actionsSection);
+
+    if (m.notes) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-2 px-3 mt-2 xsmall vtt-muted',
+          children: [
+            DomHelper.createElement('strong', { className: 'text-light me-1', text: 'Notas:' }),
+            m.notes
+          ]
         })
       );
-      card.appendChild(body);
-      return card;
     }
 
-    const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
-    for (const m of visible) {
-      const box = DomHelper.createElement('div', { className: 'p-3 rpg-subcard' });
-
-      const header = DomHelper.createElement('div', {
-        className: 'd-flex justify-content-between align-items-start gap-2 mb-2',
-        children: [
-          DomHelper.createElement('div', {
-            children: [
-              DomHelper.createElement('div', { className: 'fw-bold text-light', text: m.name }),
-              DomHelper.createElement('div', {
-                className: 'small text-secondary',
-                text: `${m.size} ${m.creatureType} (${m.alignment}) • Desloc.: ${m.speed}`
-              })
-            ]
-          }),
-          DomHelper.createElement('div', {
-            className: 'd-flex flex-wrap gap-1',
-            children: [
-              DomHelper.createElement('span', {
-                className: `badge ${m.entityType === 'MONSTER' ? 'text-bg-danger' : 'text-bg-info'}`,
-                text: m.entityType
-              }),
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-warning',
-                text: `ND ${m.challengeRating}`
-              }),
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-primary',
-                text: `CA ${m.armorClass}`
-              }),
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-dark border border-secondary',
-                text: `PV ${m.hitPoints} (${m.hitDice})`
-              })
-            ]
-          })
-        ]
+    if (isDm) {
+      const footer = DomHelper.createElement('div', {
+        className: 'd-flex justify-content-end gap-2 mt-3 pt-2 border-top border-secondary-subtle'
       });
 
-      const stats = DomHelper.createElement('div', {
-        className: 'small text-secondary mb-2',
-        text: `FOR ${m.strength} (${DomHelper.formatModifier(m.strength)}) | DES ${
-          m.dexterity
-        } (${DomHelper.formatModifier(m.dexterity)}) | CON ${
-          m.constitution
-        } (${DomHelper.formatModifier(m.constitution)}) | INT ${
-          m.intelligence
-        } (${DomHelper.formatModifier(m.intelligence)}) | SAB ${
-          m.wisdom
-        } (${DomHelper.formatModifier(m.wisdom)}) | CAR ${
-          m.charisma
-        } (${DomHelper.formatModifier(m.charisma)})`
+      const editBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
+      });
+      editBtn.addEventListener('click', () => {
+        this.editingMonsterId = m.id;
+        this.importDraft = null;
+        this.showForm = true;
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
       });
 
-      box.append(header, stats);
+      const delBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-danger-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-trash', 'me-1'), 'Excluir']
+      });
+      delBtn.addEventListener('click', () => void this.handleDeleteMonster(m));
 
-      if (m.actionsSummary) {
-        box.appendChild(
-          DomHelper.createElement('p', {
-            className: 'small text-light rpg-pre mb-2',
-            text: m.actionsSummary
-          })
-        );
-      }
-
-      if (isDm) {
-        const acts = DomHelper.createElement('div', { className: 'd-flex gap-2' });
-        const editBtn = DomHelper.createElement('button', {
-          className: 'btn btn-outline-light btn-sm',
-          attrs: { type: 'button' },
-          children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
-        });
-        editBtn.addEventListener('click', () => {
-          this.editingMonsterId = m.id;
-          this.importDraft = null;
-          if (this.lastState) {
-            void this.render(this.lastState);
-          }
-        });
-
-        const delBtn = DomHelper.createElement('button', {
-          className: 'btn btn-outline-danger btn-sm',
-          attrs: { type: 'button' },
-          children: [DomHelper.icon('bi-trash', 'me-1'), 'Excluir']
-        });
-        delBtn.addEventListener('click', () => void this.handleDeleteMonster(m));
-
-        acts.append(editBtn, delBtn);
-        box.appendChild(acts);
-      }
-
-      list.appendChild(box);
+      footer.append(editBtn, delBtn);
+      card.appendChild(footer);
     }
 
-    body.appendChild(list);
-    card.appendChild(body);
     return card;
   }
 
-  private buildApiImportCard(): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+  private statLine(label: string, value: string, colClass: string): HTMLElement {
+    return DomHelper.createElement('div', {
+      className: colClass,
+      children: [
+        DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: label }),
+        DomHelper.createElement('div', { className: 'fw-semibold', text: value })
+      ]
+    });
+  }
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-2',
-        children: [DomHelper.icon('bi-cloud-download', 'me-2 text-info'), 'Importar da API D&D 5e']
+  private buildApiImportCard(): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 h-100' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-cloud-download'), 'Importar da API D&D 5e']
+          })
+        ]
       })
     );
 
-    const searchRow = DomHelper.createElement('div', { className: 'input-group input-group-sm mb-2' });
+    card.appendChild(
+      DomHelper.createElement('p', {
+        className: 'xsmall vtt-muted mb-2',
+        text: 'Busque monstros oficiais em inglês (ex.: goblin, adult-red-dragon, owlbear) para preencher o statblock.'
+      })
+    );
+
+    const searchForm = DomHelper.createElement('form', { className: 'input-group input-group-sm mb-3' });
     const queryIn = DomHelper.createElement('input', {
       className: 'form-control',
-      attrs: { type: 'text', placeholder: 'Ex.: goblin, dragon, owlbear...' }
+      attrs: { type: 'text', placeholder: 'Ex.: goblin, dragon, skeleton...' }
     });
     const searchBtn = DomHelper.createElement('button', {
-      className: 'btn btn-info fw-semibold',
-      attrs: { type: 'button' },
+      className: 'btn btn-vtt-gold',
+      attrs: { type: 'submit' },
       text: 'Buscar'
     });
-    searchRow.append(queryIn, searchBtn);
-    body.appendChild(searchRow);
+    searchForm.append(queryIn, searchBtn);
+    card.appendChild(searchForm);
 
-    searchBtn.addEventListener('click', () => {
+    searchForm.addEventListener('submit', (event) => {
+      event.preventDefault();
       void (async () => {
         try {
           searchBtn.disabled = true;
@@ -287,20 +434,29 @@ export class MonsterView {
     });
 
     if (this.apiSuggestions.length > 0) {
-      const list = DomHelper.createElement('div', { className: 'vstack gap-1' });
+      const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
       for (const item of this.apiSuggestions.slice(0, 6)) {
         const btn = DomHelper.createElement('button', {
-          className: 'btn btn-sm btn-outline-secondary text-start',
+          className: 'btn btn-vtt-outline btn-sm text-start',
           attrs: { type: 'button' },
-          text: `${item.name} — ${item.summary}`
+          children: [
+            DomHelper.createElement('div', { className: 'fw-semibold small', text: item.name }),
+            DomHelper.createElement('div', { className: 'xsmall vtt-muted text-truncate', text: item.summary })
+          ]
         });
         btn.addEventListener('click', () => this.applyApiMonsterToDraft(item));
         list.appendChild(btn);
       }
-      body.appendChild(list);
+      card.appendChild(list);
+    } else {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: 'Os resultados aparecerão aqui para importação com um clique.'
+        })
+      );
     }
 
-    card.appendChild(body);
     return card;
   }
 
@@ -310,7 +466,11 @@ export class MonsterView {
     let ac = 10;
     if (typeof acField === 'number') {
       ac = acField;
-    } else if (Array.isArray(acField) && acField[0] && typeof (acField[0] as Record<string, unknown>).value === 'number') {
+    } else if (
+      Array.isArray(acField) &&
+      acField[0] &&
+      typeof (acField[0] as Record<string, unknown>).value === 'number'
+    ) {
       ac = Number((acField[0] as Record<string, unknown>).value);
     }
 
@@ -327,6 +487,7 @@ export class MonsterView {
       .join('\n');
 
     this.editingMonsterId = null;
+    this.showForm = true;
     this.importDraft = {
       name: item.name,
       entityType: 'MONSTER',
@@ -361,13 +522,17 @@ export class MonsterView {
         : null;
     const source: Partial<MonsterNpcInput> = editing ?? this.importDraft ?? {};
 
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 h-100' });
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        text: editing ? `Editar: ${editing.name}` : 'Cadastrar Monstro / NPC'
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0',
+            text: editing ? `Editar Criatura: ${editing.name}` : 'Cadastrar Monstro / NPC'
+          })
+        ]
       })
     );
 
@@ -375,9 +540,12 @@ export class MonsterView {
 
     const nameIn = this.textIn(source.name ?? '', 'Nome da criatura/NPC', true);
     const typeSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
-    for (const t of ['MONSTER', 'NPC'] as EntityType[]) {
-      const opt = DomHelper.createElement('option', { text: t, attrs: { value: t } });
-      if ((source.entityType ?? 'MONSTER') === t) {
+    for (const [val, label] of [
+      ['MONSTER', 'Monstro'],
+      ['NPC', 'NPC']
+    ] as Array<[EntityType, string]>) {
+      const opt = DomHelper.createElement('option', { text: label, attrs: { value: val } });
+      if ((source.entityType ?? 'MONSTER') === val) {
         opt.selected = true;
       }
       typeSelect.appendChild(opt);
@@ -406,12 +574,13 @@ export class MonsterView {
     actionsIn.value = source.actionsSummary ?? '';
 
     const translateBtn = DomHelper.createElement('button', {
-      className: 'btn btn-outline-info btn-sm mb-1',
+      className: 'btn btn-vtt-gold-outline btn-sm py-0 px-2 xsmall',
       attrs: { type: 'button' },
       children: [DomHelper.icon('bi-translate', 'me-1'), 'Traduzir Ações (EN → PT-BR)']
     });
     translateBtn.addEventListener('click', () => {
       if (!actionsIn.value.trim()) {
+        DomHelper.showToast('Informe as ações em inglês para traduzir.', 'warning');
         return;
       }
       void (async () => {
@@ -431,31 +600,34 @@ export class MonsterView {
     const notesIn = this.textIn(source.notes ?? '', 'Notas de interpretação / tática', false);
 
     form.append(
-      this.field('Nome', nameIn, 'col-8'),
-      this.field('Tipo', typeSelect, 'col-4'),
-      this.field('Tamanho', sizeIn, 'col-4'),
-      this.field('Tipo Criatura', creatureIn, 'col-4'),
-      this.field('Tendência', alignIn, 'col-4'),
-      this.field('CA', acIn, 'col-3'),
-      this.field('PV', hpIn, 'col-3'),
-      this.field('Dados Vida', hitDiceIn, 'col-3'),
-      this.field('ND (CR)', crIn, 'col-3'),
-      this.field('Deslocamento', speedIn, 'col-6'),
-      this.field('Notas', notesIn, 'col-6'),
-      this.field('FOR', strIn, 'col-4 col-md-2'),
-      this.field('DES', dexIn, 'col-4 col-md-2'),
-      this.field('CON', conIn, 'col-4 col-md-2'),
-      this.field('INT', intIn, 'col-4 col-md-2'),
-      this.field('SAB', wisIn, 'col-4 col-md-2'),
-      this.field('CAR', chaIn, 'col-4 col-md-2')
+      this.field('Nome', nameIn, 'col-12 col-md-8'),
+      this.field('Categoria', typeSelect, 'col-12 col-md-4'),
+      this.field('Tamanho', sizeIn, 'col-6 col-md-4'),
+      this.field('Tipo de Criatura', creatureIn, 'col-6 col-md-4'),
+      this.field('Tendência', alignIn, 'col-12 col-md-4'),
+      this.field('CA', acIn, 'col-6 col-md-3'),
+      this.field('PV', hpIn, 'col-6 col-md-3'),
+      this.field('Dados de Vida', hitDiceIn, 'col-6 col-md-3'),
+      this.field('ND (CR)', crIn, 'col-6 col-md-3'),
+      this.field('Deslocamento', speedIn, 'col-12 col-md-6'),
+      this.field('Notas', notesIn, 'col-12 col-md-6'),
+      this.field('FOR', strIn, 'col-4 col-sm-2'),
+      this.field('DES', dexIn, 'col-4 col-sm-2'),
+      this.field('CON', conIn, 'col-4 col-sm-2'),
+      this.field('INT', intIn, 'col-4 col-sm-2'),
+      this.field('SAB', wisIn, 'col-4 col-sm-2'),
+      this.field('CAR', chaIn, 'col-4 col-sm-2')
     );
 
     const actionsCol = DomHelper.createElement('div', { className: 'col-12' });
     actionsCol.append(
       DomHelper.createElement('div', {
-        className: 'd-flex justify-content-between align-items-center mb-1',
+        className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-1',
         children: [
-          DomHelper.createElement('label', { className: 'form-label small mb-0', text: 'Ações & Habilidades' }),
+          DomHelper.createElement('label', {
+            className: 'form-label xsmall vtt-label mb-0',
+            text: 'Ações & Habilidades'
+          }),
           translateBtn
         ]
       }),
@@ -463,29 +635,29 @@ export class MonsterView {
     );
     form.appendChild(actionsCol);
 
-    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2 mt-2' });
+    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex flex-wrap gap-2 mt-2' });
     btns.appendChild(
       DomHelper.createElement('button', {
-        className: 'btn btn-warning btn-sm fw-semibold',
+        className: 'btn btn-vtt-gold btn-sm',
         attrs: { type: 'submit' },
-        text: editing ? 'Salvar Criatura' : 'Cadastrar Criatura'
+        text: editing ? 'Salvar Alterações' : 'Cadastrar no Bestiário'
       })
     );
-    if (editing || this.importDraft) {
-      const cancel = DomHelper.createElement('button', {
-        className: 'btn btn-outline-secondary btn-sm',
-        attrs: { type: 'button' },
-        text: 'Limpar'
-      });
-      cancel.addEventListener('click', () => {
-        this.editingMonsterId = null;
-        this.importDraft = null;
-        if (this.lastState) {
-          void this.render(this.lastState);
-        }
-      });
-      btns.appendChild(cancel);
-    }
+
+    const cancelBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm',
+      attrs: { type: 'button' },
+      text: 'Cancelar'
+    });
+    cancelBtn.addEventListener('click', () => {
+      this.editingMonsterId = null;
+      this.importDraft = null;
+      this.showForm = false;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+    btns.appendChild(cancelBtn);
     form.appendChild(btns);
 
     form.addEventListener('submit', (event) => {
@@ -514,8 +686,7 @@ export class MonsterView {
       void this.handleSaveMonster(input);
     });
 
-    body.appendChild(form);
-    card.appendChild(body);
+    card.appendChild(form);
     return card;
   }
 
@@ -544,7 +715,7 @@ export class MonsterView {
   private field(label: string, control: HTMLElement, colClass: string): HTMLElement {
     const col = DomHelper.createElement('div', { className: colClass });
     col.append(
-      DomHelper.createElement('label', { className: 'form-label small mb-1', text: label }),
+      DomHelper.createElement('label', { className: 'form-label xsmall vtt-label mb-1', text: label }),
       control
     );
     return col;
@@ -561,6 +732,7 @@ export class MonsterView {
         this.importDraft = null;
         DomHelper.showToast('Criatura/NPC cadastrado!', 'success');
       }
+      this.showForm = false;
       if (this.lastState) {
         await this.render(this.lastState);
       }
@@ -577,6 +749,7 @@ export class MonsterView {
       await this.api.deleteMonster(monster.id);
       if (this.editingMonsterId === monster.id) {
         this.editingMonsterId = null;
+        this.showForm = false;
       }
       DomHelper.showToast('Registro excluído.', 'info');
       if (this.lastState) {

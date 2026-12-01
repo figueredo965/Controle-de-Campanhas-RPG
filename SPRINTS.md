@@ -76,23 +76,13 @@
 
 ---
 
-## 🗺️ Parte 3 — Bestiário, Inventário, Ferramentas, APIs, Configurações e Integração Final (Pendente de Autorização)
-
-> **Pedir autorização explícita ao usuário antes de editar ou remover qualquer arquivo abaixo.**
-
-### Tabela de Arquivos da Parte 3
-
-| Ação | Arquivo | O que deve ser feito |
-|---|---|---|
-| **Modificar** | `src/renderer/views/MonsterView.ts` | Reformular **Monstros/NPCs** com visual de statblock D&D 5e (divisores sutis, ND, CA, PV, dados de vida, deslocamento, modificadores de atributos e ações), filtro (`Todos`/`Monstros`/`NPCs`) + busca textual, formulário sob demanda, importação via API D&D 5e e tradução EN→PT-BR para `DM`; modo consulta limpo (somente leitura) para `PLAYER`. |
-| **Criar** | `src/renderer/views/InventoryView.ts` | Criar módulo dedicado de **Inventário**: seletor de personagem da campanha ativa, resumo de carga total vs capacidade (`15 × FOR`) com barra visual, busca rápida de equipamentos na API D&D 5e (`api.searchDnd('equipment', ...)`), listagem categorizada e adição/remoção de itens respeitando permissões (`DM` ou dono do personagem). |
-| **Criar** | `src/renderer/views/ToolsView.ts` | Criar módulo dedicado de **Ferramentas**: rolador de dados avançado com suporte a fórmulas (`NdX+M`, vantagem/desvantagem, histórico detalhado), calculadora interativa de modificadores, bônus de proficiência e progressão de XP/nível (1–20), além do conversor oficial de moedas D&D 5e (`PP`, `GP`, `EP`, `SP`, `CP`) via `api.convertCoins`. |
-| **Criar** | `src/renderer/views/ApisView.ts` | Criar módulo dedicado de **APIs**: consulta completa na API D&D 5e (`monsters`, `spells`, `equipment`) com visualização detalhada, tradutor em tempo real EN→PT-BR (`MyMemory`) com botão de envio rápido dos resultados D&D, gerador de clima/ambientação RPG (`Open-Meteo`) e visualização de histórico de logs de notificação WhatsApp da campanha ativa. |
-| **Criar** | `src/renderer/views/SettingsView.ts` | Criar módulo de **Configurações**: para `DM`, CRUD completo de campanhas (criar, editar nome/sistema/status/próxima sessão/descrição, selecionar e excluir mesa) e configuração em sessão do provedor WhatsApp (`link_only`, `cloud_api`, `evolution`, `callmebot`); para ambos os perfis (`DM` e `PLAYER`), informações da conta autenticada e preferências locais de layout (estado padrão dos painéis laterais). |
-| **Modificar** | `src/renderer/app.ts` | Atualizar `AppController` para os 10 módulos (`overview`, `players`, `characters`, `journal`, `sessions`, `monsters`, `inventory`, `tools`, `apis`, `settings`), carregar dados consolidados da campanha ativa (campanha, jogadores vinculados, personagens, sessões, logs), gerenciar recolhimento dos painéis esquerdo e direito (com persistência local e adaptação responsiva), atualizar a topbar/identidade da campanha na sidebar, sincronizar o `QuickInfoPanel` e aplicar visibilidade/permissões por perfil (`DM` vs `PLAYER`). |
-| **Modificar** | `src/renderer/index.html` | Remover a âncora temporária `#view-campaigns` após `app.ts` migrar para os 10 módulos definitivos. |
-| **Remover** | `src/renderer/views/CampaignView.ts` | Remover view legada após transferência completa de suas responsabilidades para `OverviewView.ts`, `PlayersView.ts` e `SettingsView.ts`. |
-| **Remover** | `src/renderer/views/ToolsApiView.ts` | Remover view legada após transferência completa de suas responsabilidades para `ToolsView.ts`, `ApisView.ts` e `SettingsView.ts`. |
+#### ✅ Parte 3 — Bestiário, Inventário, Ferramentas, APIs, Configurações e Integração Final (Concluída)
+- `src/renderer/views/MonsterView.ts` — Bestiário com visual de statblock D&D 5e (`vtt-statblock`), filtro (`Todos`/`Monstros`/`NPCs`) + busca textual, formulário sob demanda, importação via API D&D 5e e tradução EN→PT-BR para `DM`; modo consulta somente leitura para `PLAYER`.
+- `src/renderer/views/InventoryView.ts` — Inventário por personagem com carga total vs capacidade (`15 × FOR`), busca de equipamentos D&D 5e, listagem categorizada e CRUD respeitando permissões (`DM` ou dono do personagem).
+- `src/renderer/views/ToolsView.ts` — Ferramentas de mesa com rolador avançado (`NdX±M`, vantagem/desvantagem, histórico), calculadora de modificadores/proficiência/XP e conversor de moedas D&D 5e.
+- `src/renderer/views/ApisView.ts` — Hub das APIs externas (consulta detalhada D&D 5e, tradutor EN→PT-BR, ambientação climática Open-Meteo e histórico de logs WhatsApp da campanha).
+- `src/renderer/views/SettingsView.ts` — CRUD completo de campanhas e provedor WhatsApp em sessão para `DM`; dados da conta autenticada e preferências locais de layout VTT para `DM` e `PLAYER`.
+- `src/renderer/app.ts` & `src/renderer/index.html` — Integração completa dos 10 módulos VTT, sincronização de topbar/sidebar/`QuickInfoPanel`, recolhimento responsivo dos painéis laterais e remoção das views legadas (`CampaignView.ts`, `ToolsApiView.ts` e `#view-campaigns`).
 
 ### Critérios de Aceitação e Validação da Parte 3
 1. **Preservação arquitetural:** nenhuma alteração de contratos IPC (`src/shared/ipcChannels.ts`, `src/main/preload.ts`, `src/main/IpcController.ts`), regras de negócio no backend ou schema MySQL; nenhum arquivo `.js` manual em `src/`.
