@@ -1,3 +1,4 @@
+import { RowDataPacket } from 'mysql2/promise';
 import { DatabaseConnection } from './DatabaseConnection';
 
 interface TableDefinition {
@@ -152,6 +153,7 @@ export class SchemaManager {
           id INT UNSIGNED NOT NULL AUTO_INCREMENT,
           campaign_id INT UNSIGNED NOT NULL,
           session_number INT UNSIGNED NOT NULL,
+          status ENUM('AGENDADA', 'CONCLUIDA') NOT NULL DEFAULT 'CONCLUIDA',
           session_date DATETIME NOT NULL,
           summary TEXT NOT NULL,
           xp_distributed INT UNSIGNED NOT NULL DEFAULT 0,
@@ -242,11 +244,32 @@ export class SchemaManager {
   }
 
   /**
-   * Creates all 9 relational tables in dependency order if they do not already exist.
+   * Creates all 9 relational tables in dependency order if they do not already exist,
+   * and applies idempotent column migrations for existing schemas.
    */
   public async initializeSchema(): Promise<void> {
     for (const table of SchemaManager.TABLES) {
       await this.db.executeDDL(table.ddl);
+    }
+    await this.ensureSessionStatusColumn();
+  }
+
+  private async ensureSessionStatusColumn(): Promise<void> {
+    const columns = await this.db.query<RowDataPacket>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'sessions'
+         AND COLUMN_NAME = 'status'
+       LIMIT 1`
+    );
+
+    if (columns.length === 0) {
+      await this.db.executeDDL(
+        `ALTER TABLE sessions
+         ADD COLUMN status ENUM('AGENDADA', 'CONCLUIDA') NOT NULL DEFAULT 'CONCLUIDA'
+         AFTER session_number`
+      );
     }
   }
 }

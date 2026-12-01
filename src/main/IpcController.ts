@@ -351,19 +351,21 @@ export class IpcController {
 
       const created = await this.deps.sessionRepository.create(validated);
 
-      if (validated.applyXpToCharacters && validated.xpDistributed > 0) {
+      if (
+        validated.status !== 'AGENDADA' &&
+        validated.applyXpToCharacters &&
+        validated.xpDistributed > 0
+      ) {
         await this.deps.characterRepository.addXpToCampaignCharacters(
           validated.campaignId,
           validated.xpDistributed
         );
       }
 
-      if (validated.nextSessionDate) {
-        await this.deps.campaignRepository.updateNextSession(
-          validated.campaignId,
-          validated.nextSessionDate
-        );
-      }
+      await this.syncCampaignNextSession(
+        validated.campaignId,
+        validated.status === 'AGENDADA' ? validated.sessionDate : validated.nextSessionDate
+      );
 
       return created;
     });
@@ -389,12 +391,22 @@ export class IpcController {
           throw new Error('Falha ao atualizar sessão.');
         }
 
-        if (validated.nextSessionDate !== undefined) {
-          await this.deps.campaignRepository.updateNextSession(
+        if (
+          existing.status === 'AGENDADA' &&
+          validated.status === 'CONCLUIDA' &&
+          validated.applyXpToCharacters &&
+          validated.xpDistributed > 0
+        ) {
+          await this.deps.characterRepository.addXpToCampaignCharacters(
             validated.campaignId,
-            validated.nextSessionDate
+            validated.xpDistributed
           );
         }
+
+        await this.syncCampaignNextSession(
+          validated.campaignId,
+          validated.status === 'AGENDADA' ? validated.sessionDate : validated.nextSessionDate
+        );
 
         return updated;
       }
@@ -413,7 +425,33 @@ export class IpcController {
       if (!deleted) {
         throw new Error('Sessão não encontrada para exclusão.');
       }
+
+      if (existing.status === 'AGENDADA') {
+        await this.syncCampaignNextSession(existing.campaignId, null);
+      }
     });
+  }
+
+  private async syncCampaignNextSession(
+    campaignId: number,
+    explicitNextSessionDate: string | null | undefined
+  ): Promise<void> {
+    const sessions = await this.deps.sessionRepository.findByCampaign(campaignId);
+    const scheduled = sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate));
+
+    if (scheduled.length > 0) {
+      const now = Date.now();
+      const upcoming = scheduled.find((s) => Date.parse(s.sessionDate) >= now);
+      const chosen = upcoming ?? scheduled[scheduled.length - 1];
+      await this.deps.campaignRepository.updateNextSession(campaignId, chosen.sessionDate);
+      return;
+    }
+
+    if (explicitNextSessionDate !== undefined) {
+      await this.deps.campaignRepository.updateNextSession(campaignId, explicitNextSessionDate);
+    }
   }
 
   private registerMonsterHandlers(): void {
@@ -578,7 +616,10 @@ export class IpcController {
             throw new Error('Sessão informada não pertence a esta campanha.');
           }
           sessionSummary = session.summary;
-          sessionDateIso = session.nextSessionDate ?? session.sessionDate;
+          sessionDateIso =
+            session.status === 'AGENDADA'
+              ? session.sessionDate
+              : session.nextSessionDate ?? session.sessionDate;
         }
 
         const linkedPlayers = await this.deps.playerRepository.listByCampaign(campaignId);

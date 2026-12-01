@@ -1,11 +1,12 @@
 import { RowDataPacket } from 'mysql2/promise';
-import { SessionDTO, SessionInput } from '../shared/types';
+import { SessionDTO, SessionInput, SessionStatus } from '../shared/types';
 import { BaseRepository } from './BaseRepository';
 
 interface SessionRow extends RowDataPacket {
   id: number;
   campaign_id: number;
   session_number: number;
+  status: SessionStatus;
   session_date: Date | string;
   summary: string;
   xp_distributed: number;
@@ -23,6 +24,7 @@ export class SessionRepository extends BaseRepository {
       id: this.toNumber(row.id),
       campaignId: this.toNumber(row.campaign_id),
       sessionNumber: this.toNumber(row.session_number),
+      status: row.status === 'AGENDADA' ? 'AGENDADA' : 'CONCLUIDA',
       sessionDate: this.toIsoString(row.session_date),
       summary: row.summary,
       xpDistributed: this.toNumber(row.xp_distributed, 0),
@@ -38,6 +40,7 @@ export class SessionRepository extends BaseRepository {
          id,
          campaign_id,
          session_number,
+         status,
          session_date,
          summary,
          xp_distributed,
@@ -59,6 +62,7 @@ export class SessionRepository extends BaseRepository {
          id,
          campaign_id,
          session_number,
+         status,
          session_date,
          summary,
          xp_distributed,
@@ -78,19 +82,22 @@ export class SessionRepository extends BaseRepository {
   }
 
   public async create(input: SessionInput): Promise<SessionDTO> {
+    const status: SessionStatus = input.status ?? 'CONCLUIDA';
     const result = await this.db.execute(
       `INSERT INTO sessions (
          campaign_id,
          session_number,
+         status,
          session_date,
          summary,
          xp_distributed,
          next_session_date,
          reminder_sent
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.campaignId,
         input.sessionNumber,
+        status,
         this.toRequiredDateParam(input.sessionDate),
         input.summary ?? '',
         input.xpDistributed,
@@ -107,10 +114,12 @@ export class SessionRepository extends BaseRepository {
   }
 
   public async update(id: number, input: SessionInput): Promise<SessionDTO | null> {
+    const status: SessionStatus = input.status ?? 'CONCLUIDA';
     const result = await this.db.execute(
       `UPDATE sessions
        SET campaign_id = ?,
            session_number = ?,
+           status = ?,
            session_date = ?,
            summary = ?,
            xp_distributed = ?,
@@ -119,6 +128,7 @@ export class SessionRepository extends BaseRepository {
       [
         input.campaignId,
         input.sessionNumber,
+        status,
         this.toRequiredDateParam(input.sessionDate),
         input.summary ?? '',
         input.xpDistributed,

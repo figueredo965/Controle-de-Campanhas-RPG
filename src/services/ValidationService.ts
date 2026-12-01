@@ -9,6 +9,7 @@ import {
   PlayerInput,
   RegisterInput,
   SessionInput,
+  SessionStatus,
   UserRole
 } from '../shared/types';
 import { AbilityScoreSet } from '../models/DomainModels';
@@ -19,6 +20,8 @@ const VALID_CAMPAIGN_STATUSES: readonly CampaignStatus[] = [
   'PAUSADA',
   'CONCLUIDA'
 ];
+
+const VALID_SESSION_STATUSES: readonly SessionStatus[] = ['AGENDADA', 'CONCLUIDA'];
 
 const VALID_ENTITY_TYPES: readonly EntityType[] = ['MONSTER', 'NPC'];
 const VALID_USER_ROLES: readonly UserRole[] = ['DM', 'PLAYER'];
@@ -265,6 +268,12 @@ export class ValidationService {
   public validateSessionInput(input: SessionInput): SessionInput {
     this.assertObject(input, 'Dados da sessão');
 
+    const status: SessionStatus =
+      input.status === undefined
+        ? 'CONCLUIDA'
+        : this.validateEnum(input.status, VALID_SESSION_STATUSES, 'Status da sessão');
+    const isScheduled = status === 'AGENDADA';
+
     const validated: SessionInput = {
       campaignId: this.validateIntRange(
         input.campaignId,
@@ -273,8 +282,14 @@ export class ValidationService {
         'ID da campanha'
       ),
       sessionNumber: this.validateIntRange(input.sessionNumber, 1, 9999, 'Número da sessão'),
+      status,
       sessionDate: this.validateDateString(input.sessionDate, 'Data da sessão', false) as string,
-      summary: this.sanitizeText(input.summary, 5000, 'Resumo da sessão', false),
+      summary: this.sanitizeText(
+        input.summary,
+        5000,
+        isScheduled ? 'Pauta ou notas da sessão' : 'Resumo da sessão',
+        isScheduled
+      ),
       xpDistributed: this.validateIntRange(input.xpDistributed, 0, 1000000, 'XP distribuído'),
       nextSessionDate: this.validateDateString(
         input.nextSessionDate,
@@ -287,7 +302,7 @@ export class ValidationService {
       if (typeof input.applyXpToCharacters !== 'boolean') {
         throw new ValidationError('applyXpToCharacters deve ser um valor booleano.');
       }
-      validated.applyXpToCharacters = input.applyXpToCharacters;
+      validated.applyXpToCharacters = isScheduled ? false : input.applyXpToCharacters;
     }
 
     return validated;

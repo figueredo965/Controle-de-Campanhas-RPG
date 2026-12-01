@@ -8,6 +8,7 @@ import {
   MonsterNpcDTO,
   PlayerDTO,
   SessionDTO,
+  SessionStatus,
   UserDTO,
   UserRole
 } from '../shared/types';
@@ -508,6 +509,7 @@ export class SessionModel {
   private readonly _id: number;
   private readonly _campaignId: number;
   private readonly _sessionNumber: number;
+  private readonly _status: SessionStatus;
   private readonly _sessionDate: string;
   private readonly _summary: string;
   private readonly _xpDistributed: number;
@@ -519,6 +521,7 @@ export class SessionModel {
     this._id = data.id;
     this._campaignId = data.campaignId;
     this._sessionNumber = data.sessionNumber;
+    this._status = data.status;
     this._sessionDate = data.sessionDate;
     this._summary = data.summary;
     this._xpDistributed = data.xpDistributed;
@@ -537,6 +540,10 @@ export class SessionModel {
 
   public get sessionNumber(): number {
     return this._sessionNumber;
+  }
+
+  public get status(): SessionStatus {
+    return this._status;
   }
 
   public get sessionDate(): string {
@@ -563,11 +570,16 @@ export class SessionModel {
     return this._createdAt;
   }
 
+  public isScheduled(): boolean {
+    return this._status === 'AGENDADA';
+  }
+
   public toDTO(): SessionDTO {
     return {
       id: this._id,
       campaignId: this._campaignId,
       sessionNumber: this._sessionNumber,
+      status: this._status,
       sessionDate: this._sessionDate,
       summary: this._summary,
       xpDistributed: this._xpDistributed,

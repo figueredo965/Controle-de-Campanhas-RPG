@@ -1,5 +1,6 @@
 export type UserRole = 'DM' | 'PLAYER';
 export type CampaignStatus = 'PLANEJAMENTO' | 'ATIVA' | 'PAUSADA' | 'CONCLUIDA';
+export type SessionStatus = 'AGENDADA' | 'CONCLUIDA';
 export type EntityType = 'MONSTER' | 'NPC';
 export type DndSearchCategory = 'monsters' | 'spells' | 'equipment';
 export type WhatsAppProvider = 'cloud_api' | 'evolution' | 'callmebot' | 'link_only';
@@ -151,6 +152,7 @@ export interface SessionDTO {
   id: number;
   campaignId: number;
   sessionNumber: number;
+  status: SessionStatus;
   sessionDate: string;
   summary: string;
   xpDistributed: number;
@@ -162,6 +164,7 @@ export interface SessionDTO {
 export interface SessionInput {
   campaignId: number;
   sessionNumber: number;
+  status?: SessionStatus;
   sessionDate: string;
   summary: string;
   xpDistributed: number;
