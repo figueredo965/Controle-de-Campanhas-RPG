@@ -20,7 +20,8 @@
 | **Banco de Dados** | **MySQL remoto** usando as credenciais configuradas no `.env` (prevalece sobre a menção de SQLite no RNF03) |
 | **Autenticação** | **Haverá tela de Login e Cadastro** (`users` com hash `bcryptjs`, nunca texto puro) |
 | **API de Notificações (RF10)** | **WhatsApp** (`WhatsAppNotificationService` com provedores configuráveis e fallback de link oficial `wa.me`) |
-| **Repositório GitHub** | `https://github.com/figueredo965/Controle-de-Campanhas-RPG.git` (branch `main`, último commit `91a91b0`) |
+| **Repositório GitHub** | `https://github.com/figueredo965/Controle-de-Campanhas-RPG.git` (branch `main`) |
+| **Identidade Visual VTT** | Estética medieval fantástica discreta inspirada no Roll20: fundo `#141414`, painéis `#202020`, bordas `#363636`, destaque `#C5A15A`, perigo `#A83232`, texto principal `#E8E4DC`, texto secundário `#A0A0A0` |
 
 ---
 
@@ -31,6 +32,7 @@
 - **Git portátil (`MinGit` 2.56.1):** instalado em  
   `C:\Users\bsant\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe`
 - **Atenção ao `&` no caminho da pasta:** o diretório `Projeto de controle de campanhas de D&D` contém `&`, o que faz o `cmd.exe` quebrar chamadas via `npx` / `node_modules\.bin\*.cmd`. Para compilar via PowerShell ou scripts do `package.json`, use `node .\node_modules\typescript\bin\tsc ...` diretamente.
+- **Atenção ao build do Renderer (`package.json`):** `build:renderer` copia apenas `src/renderer/index.html` e `src/renderer/styles/theme.css` para `dist/renderer/`, e `build:main` compila `src/shared/*.ts` como CommonJS depois. Por isso, manter todo CSS em `src/renderer/styles/theme.css` e usar apenas `import type` de `src/shared/` no Renderer.
 
 ---
 
@@ -46,65 +48,63 @@
 
 ---
 
-## 📦 Estado Atual dos Arquivos
+## 📦 Estado Atual do Projeto
 
-### Já Criado (Sprint 1 — Base)
-- **Configuração:** `.gitignore`, `.env.example`, `package.json`, `tsconfig.json`, `tsconfig.renderer.json`, `README.md`
-- **Contratos Compartilhados (`src/shared/`):**
-  - `types.ts` (DTOs e inputs de todos os módulos)
-  - `DndRulesHelper.ts` (modificadores, proficiência, tabela XP/nível 1–20, conversor de moedas)
-  - `ipcChannels.ts` (`IPC_CHANNELS` e interface `DndDesktopBridge`)
-- **Modelos POO (`src/models/`):**
-  - `DomainModels.ts` (`CreatureStatsModel`, `UserModel`, `CampaignModel`, `PlayerModel`, `CharacterModel`, `SessionModel`, `MonsterNpcModel`)
-- **Banco e Repositórios (`src/database/`, `src/repositories/`):**
-  - `DatabaseConnection.ts`, `SchemaManager.ts` (9 tabelas: `users`, `campaigns`, `players`, `campaign_players`, `characters`, `character_items`, `sessions`, `monsters_npcs`, `notification_logs`)
-  - `BaseRepository.ts`, `UserRepository.ts`, `CampaignRepository.ts`, `PlayerRepository.ts`, `CharacterRepository.ts`, `SessionRepository.ts`, `MonsterNpcRepository.ts`, `NotificationLogRepository.ts`
-- **Serviços (`src/services/`):**
-  - `ValidationService.ts`, `AuthService.ts`
-  - `DndRulesApiService.ts` (RF08), `TranslationApiService.ts` (RF09), `WhatsAppNotificationService.ts` (RF10), `UtilityApiService.ts` (RF11)
+### Sprints 1–4 (Base Back-end, Banco, APIs e Segurança) — Concluídas
+- **Contratos Compartilhados (`src/shared/`):** `types.ts`, `DndRulesHelper.ts`, `ipcChannels.ts`.
+- **Modelos POO (`src/models/`):** `DomainModels.ts`.
+- **Banco e Repositórios (`src/database/`, `src/repositories/`):** `DatabaseConnection.ts`, `SchemaManager.ts` (9 tabelas MySQL) e todos os repositórios parametrizados.
+- **Serviços (`src/services/`):** `ValidationService.ts`, `AuthService.ts`, `DndRulesApiService.ts`, `TranslationApiService.ts`, `WhatsAppNotificationService.ts`, `UtilityApiService.ts`.
+- **Camada Electron (`src/main/`):** `main.ts`, `MainApplication.ts`, `preload.ts`, `IpcController.ts`.
+- **Testes (`src/tests/`):** `apiSmokeTest.ts`, `dbCheck.ts`, `runAllTests.ts`.
 
-### Diagnóstico de Bugs / Pendências Encontrados (Antes de Continuar)
-1. `src/database/DatabaseConnection.ts`: possui 3 erros `TS2304` (`mysql.createPool` na linha 33 deve ser `createPool`; `dotenv.config` nas linhas 57 e 61 deve ser `loadDotenv`).
-2. `src/services/AuthService.ts` vs `src/repositories/UserRepository.ts`: `AuthService` chama `userRepository.create(username, email, passwordHash, role)` (4 argumentos), mas `UserRepository.create(input: CreateUserInput)` espera objeto `{ username, email, passwordHash, role }`.
-3. `package.json`: trocar scripts para usar `node node_modules/typescript/bin/tsc` e `node node_modules/electron/cli.js` (evita erro do `&` no caminho).
-4. `src/repositories/CampaignRepository.ts` / fluxo `PLAYER`: atualmente `findAllByUserId` filtra apenas `WHERE c.user_id = ?`; é necessário permitir também que usuários com perfil `PLAYER` visualizem campanhas/personagens aos quais estejam vinculados.
-5. Ainda não existem: `src/main/` (Electron), `src/renderer/` (Bootstrap UI) e `src/tests/`.
+### Reformulação VTT (Inspirada no Roll20) — Progresso
 
----
+#### ✅ Parte 1 — Identidade Visual, Shell de 3 Regiões, Utilitários e Painel Direito (Concluída)
+- `src/renderer/index.html` — Topbar contextual, barra lateral esquerda com 10 módulos (`overview`, `players`, `characters`, `journal`, `sessions`, `monsters`, `inventory`, `tools`, `apis`, `settings`), área central e painel direito compacto.
+- `src/renderer/styles/theme.css` — Paleta oficial (`#141414`, `#202020`, `#363636`, `#C5A15A`, `#A83232`, `#E8E4DC`, `#A0A0A0`), painéis recolhíveis, statblocks, barras de PV/XP, rolador de dados e responsividade sem rolagem horizontal.
+- `src/renderer/utils/DomHelper.ts` — Helpers XSS-safe (`getXpProgress`, `getNextLevelXp`, `rollDice`, `getInitials`, `getClassIcon`, `createSectionHeader`, `createEmptyState`, `createStatTile`, `createProgressBar`, `createAbilityGrid`).
+- `src/renderer/views/AuthView.ts` — Ajustes visuais e acessibilidade das abas de Login/Cadastro.
+- `src/renderer/components/QuickInfoPanel.ts` — Painel direito compacto (Próxima Sessão, Participantes, Últimos Acontecimentos, Anotações do Mestre exclusivas de `DM` em `localStorage`, Rolador Rápido `d4`–`d100` e Atalhos).
 
-## 🗺️ Roadmap das Próximas Sprints (Pedir Autorização Antes de Executar!)
-
-### Sprint 2 — Correções de Banco, Camada Electron (`src/main/`) e Teste das APIs
-| Agente Responsável | Arquivos Alvo | Ação | Descrição |
-|---|---|---|---|
-| **Especialista MySQL** | `src/database/DatabaseConnection.ts` | Editar | Corrigir `createPool` e `loadDotenv`; testar conexão real com o MySQL remoto e executar `SchemaManager.initializeSchema()` |
-| **Especialista MySQL** | `src/repositories/CampaignRepository.ts`, `PlayerRepository.ts` | Editar | Suportar consultas para `DM` (dono) e `PLAYER` (vinculado) |
-| **Eng. Back-end** | `package.json` | Editar | Corrigir scripts para rodar `tsc` e `electron` via `node` |
-| **Eng. Back-end** | `src/services/AuthService.ts` | Editar | Alinhar `IUserAuthRepository.create` com `CreateUserInput` |
-| **Eng. Back-end** | `src/main/preload.ts`, `IpcController.ts`, `MainApplication.ts`, `main.ts` | Criar | `contextBridge` tipado (`DndDesktopBridge`), todos os handlers IPC autenticados, distribuição de XP em sessões, logs WhatsApp e janela segura (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`) |
-| **Especialista em APIs** | `src/tests/apiSmokeTest.ts` | Criar / Rodar | Validar chamadas reais às APIs D&D 5e, MyMemory, Open-Meteo e geração/disparo WhatsApp |
-
-### Sprint 3 — Interface Visual Desktop em Bootstrap 5 (`src/renderer/`)
-| Agente Responsável | Arquivos Alvo | Ação | Descrição |
-|---|---|---|---|
-| **Eng. Front-end (Bootstrap)** | `src/renderer/index.html`, `styles/theme.css` | Criar | Layout Bootstrap 5 local (`node_modules/`), tema RPG escuro e CSP estrita (sem scripts inline) |
-| **Eng. Front-end (Bootstrap)** | `src/renderer/utils/DomHelper.ts`, `services/ApiClient.ts` | Criar | Helpers DOM seguros contra XSS (`textContent`, `replaceChildren`) e cliente tipado `window.dndApi` |
-| **Eng. Front-end (Bootstrap)** | `src/renderer/views/AuthView.ts`, `CampaignView.ts`, `CharacterView.ts`, `SessionView.ts`, `MonsterView.ts`, `ToolsApiView.ts`, `app.ts` | Criar | Telas completas para Mestre e Jogador: Login/Cadastro, Campanhas & Grupos, Personagens & Inventário, Sessões & XP, Monstros & NPCs, e painel das 4 APIs |
-
-### Sprint 4 — Auditoria de Segurança, Regras de D&D e Entrega Final
-| Agente Responsável | Arquivos Alvo | Ação | Descrição |
-|---|---|---|---|
-| **Especialista em Segurança** | `src/main/`, `src/renderer/`, `src/repositories/`, `src/services/` | Auditar / Corrigir | Verificar e corrigir brechas: autorização por dono/perfil no IPC (anti-IDOR), sanitização/XSS no DOM, CSP, bloqueio de navegação externa e `shell.openExternal` restrito a `https://wa.me/` |
-| **Especialista em Regras de D&D** | `src/tests/runAllTests.ts` + aplicação completa | Validar / Testar | Conferir cálculos D&D 5e (modificadores, proficiência, XP/nível, moedas, combate), fluxos completos de DM e Player, rodar `npm run build` e `npm test` |
+#### ✅ Parte 2 — Núcleo da Campanha (Concluída)
+- `src/renderer/views/OverviewView.ts` — Visão Geral da campanha (capa, descrição, ambientação climática via Open-Meteo, Mestre, nível médio, quantidade de jogadores, próxima sessão, cards de personagens e atividades recentes).
+- `src/renderer/views/PlayersView.ts` — Módulo de Jogadores (participantes vinculados, personagens associados, vínculo/desvínculo para `DM` e diretório/perfil respeitando `DM`/`PLAYER`).
+- `src/renderer/views/CharacterView.ts` — Fichas estilo VTT (filtro, formulário sob demanda, retrato, barras de PV/XP, ajuste rápido de PV `-1`/`+1`, proficiência, modificadores e atalho para inventário).
+- `src/renderer/views/JournalView.ts` — Diário da campanha (crônica cronológica das sessões com busca/ordenação, ambientação, notas de enredo locais do `DM` e antecedentes dos personagens).
+- `src/renderer/views/SessionView.ts` — Sessões (agenda/próxima sessão em destaque, registro sob demanda com distribuição de XP, histórico e disparo/logs WhatsApp para `DM`).
 
 ---
 
-## ▶️ Primeiro Passo para a Próxima IA
+## 🗺️ Parte 3 — Bestiário, Inventário, Ferramentas, APIs, Configurações e Integração Final (Pendente de Autorização)
 
-1. Ler este `SPRINTS.md` e `Agentes.txt`.
-2. Apresentar ao usuário a **tabela de autorização da Sprint 2** (ou Sprint 2 + 3 + 4) antes de editar qualquer arquivo.
-3. Após autorização, executar os agentes em paralelo por sprint e validar tudo com:
+> **Pedir autorização explícita ao usuário antes de editar ou remover qualquer arquivo abaixo.**
+
+### Tabela de Arquivos da Parte 3
+
+| Ação | Arquivo | O que deve ser feito |
+|---|---|---|
+| **Modificar** | `src/renderer/views/MonsterView.ts` | Reformular **Monstros/NPCs** com visual de statblock D&D 5e (divisores sutis, ND, CA, PV, dados de vida, deslocamento, modificadores de atributos e ações), filtro (`Todos`/`Monstros`/`NPCs`) + busca textual, formulário sob demanda, importação via API D&D 5e e tradução EN→PT-BR para `DM`; modo consulta limpo (somente leitura) para `PLAYER`. |
+| **Criar** | `src/renderer/views/InventoryView.ts` | Criar módulo dedicado de **Inventário**: seletor de personagem da campanha ativa, resumo de carga total vs capacidade (`15 × FOR`) com barra visual, busca rápida de equipamentos na API D&D 5e (`api.searchDnd('equipment', ...)`), listagem categorizada e adição/remoção de itens respeitando permissões (`DM` ou dono do personagem). |
+| **Criar** | `src/renderer/views/ToolsView.ts` | Criar módulo dedicado de **Ferramentas**: rolador de dados avançado com suporte a fórmulas (`NdX+M`, vantagem/desvantagem, histórico detalhado), calculadora interativa de modificadores, bônus de proficiência e progressão de XP/nível (1–20), além do conversor oficial de moedas D&D 5e (`PP`, `GP`, `EP`, `SP`, `CP`) via `api.convertCoins`. |
+| **Criar** | `src/renderer/views/ApisView.ts` | Criar módulo dedicado de **APIs**: consulta completa na API D&D 5e (`monsters`, `spells`, `equipment`) com visualização detalhada, tradutor em tempo real EN→PT-BR (`MyMemory`) com botão de envio rápido dos resultados D&D, gerador de clima/ambientação RPG (`Open-Meteo`) e visualização de histórico de logs de notificação WhatsApp da campanha ativa. |
+| **Criar** | `src/renderer/views/SettingsView.ts` | Criar módulo de **Configurações**: para `DM`, CRUD completo de campanhas (criar, editar nome/sistema/status/próxima sessão/descrição, selecionar e excluir mesa) e configuração em sessão do provedor WhatsApp (`link_only`, `cloud_api`, `evolution`, `callmebot`); para ambos os perfis (`DM` e `PLAYER`), informações da conta autenticada e preferências locais de layout (estado padrão dos painéis laterais). |
+| **Modificar** | `src/renderer/app.ts` | Atualizar `AppController` para os 10 módulos (`overview`, `players`, `characters`, `journal`, `sessions`, `monsters`, `inventory`, `tools`, `apis`, `settings`), carregar dados consolidados da campanha ativa (campanha, jogadores vinculados, personagens, sessões, logs), gerenciar recolhimento dos painéis esquerdo e direito (com persistência local e adaptação responsiva), atualizar a topbar/identidade da campanha na sidebar, sincronizar o `QuickInfoPanel` e aplicar visibilidade/permissões por perfil (`DM` vs `PLAYER`). |
+| **Modificar** | `src/renderer/index.html` | Remover a âncora temporária `#view-campaigns` após `app.ts` migrar para os 10 módulos definitivos. |
+| **Remover** | `src/renderer/views/CampaignView.ts` | Remover view legada após transferência completa de suas responsabilidades para `OverviewView.ts`, `PlayersView.ts` e `SettingsView.ts`. |
+| **Remover** | `src/renderer/views/ToolsApiView.ts` | Remover view legada após transferência completa de suas responsabilidades para `ToolsView.ts`, `ApisView.ts` e `SettingsView.ts`. |
+
+### Critérios de Aceitação e Validação da Parte 3
+1. **Preservação arquitetural:** nenhuma alteração de contratos IPC (`src/shared/ipcChannels.ts`, `src/main/preload.ts`, `src/main/IpcController.ts`), regras de negócio no backend ou schema MySQL; nenhum arquivo `.js` manual em `src/`.
+2. **Perfis e permissões:**
+   - **DM:** acesso total a gestão de campanhas, vínculo de jogadores, fichas, sessões/XP, bestiário, anotações do Mestre, disparo/configuração WhatsApp, ferramentas e APIs.
+   - **PLAYER:** acesso somente às campanhas vinculadas, edição apenas do próprio perfil de jogador e próprios personagens/inventário, leitura de Diário/Sessões/Bestiário, ferramentas e APIs permitidas (sem controles administrativos de `DM`).
+3. **Responsividade:** funcionamento sem conteúdo cortado nem rolagem horizontal em diferentes resoluções desktop (ex.: `1024×700`, `1280×800`, `1360×860+`) com painéis laterais recolhíveis.
+4. **Compilação e testes obrigatórios após finalizar a Parte 3:**
    ```powershell
    node ".\node_modules\typescript\bin\tsc" --noEmit -p tsconfig.json
    node ".\node_modules\typescript\bin\tsc" --noEmit -p tsconfig.renderer.json
+   npm run build
+   npm test
    ```
+   *(Incluindo revisão final de fluxos `DM` e `PLAYER` e apresentação do resumo dos arquivos alterados e melhorias realizadas.)*

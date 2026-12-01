@@ -12,10 +12,12 @@ export interface SessionViewState {
   currentUser: UserDTO;
   activeCampaignId: number | null;
   activeCampaignName: string;
+  activeCampaignNextSession?: string | null;
 }
 
 /**
- * View de Histórico de Sessões, Distribuição de XP e Lembretes WhatsApp (RF05, RF06 e RF10).
+ * View de Sessões: agendamento/calendário da mesa, histórico cronológico,
+ * distribuição de XP e lembretes via WhatsApp (RF05, RF06 e RF10).
  */
 export class SessionView {
   private readonly container = DomHelper.byId<HTMLDivElement>('view-sessions');
@@ -26,6 +28,7 @@ export class SessionView {
   private logs: NotificationLogDTO[] = [];
   private lastDispatchResults: WhatsAppSendResult[] = [];
   private editingSessionId: number | null = null;
+  private showSessionForm = false;
   private lastState: SessionViewState | null = null;
 
   constructor(api: ApiClient, onSessionsUpdated: () => Promise<void>) {
@@ -37,29 +40,48 @@ export class SessionView {
     this.lastState = state;
     DomHelper.clear(this.container);
 
-    const header = DomHelper.createElement('div', {
-      className: 'mb-4',
-      children: [
-        DomHelper.createElement('h2', {
-          className: 'h4 fw-bold text-gold mb-1',
-          text: 'Sessões, XP & Lembretes WhatsApp'
-        }),
-        DomHelper.createElement('p', {
-          className: 'text-secondary small mb-0',
-          text: state.activeCampaignId
-            ? `Campanha ativa: ${state.activeCampaignName}`
-            : 'Selecione uma campanha na barra lateral para acompanhar o diário de sessões.'
-        })
-      ]
-    });
-    this.container.appendChild(header);
+    const isDm = state.currentUser.role === 'DM';
+    const actions: HTMLElement[] = [];
+
+    if (isDm && state.activeCampaignId) {
+      const toggleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [
+          DomHelper.icon(this.showSessionForm ? 'bi-x-lg' : 'bi-plus-lg', 'me-1'),
+          this.showSessionForm ? 'Fechar Formulário' : 'Registrar Sessão'
+        ]
+      });
+      toggleBtn.addEventListener('click', () => {
+        this.showSessionForm = !this.showSessionForm;
+        if (!this.showSessionForm) {
+          this.editingSessionId = null;
+        }
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+      actions.push(toggleBtn);
+    }
+
+    this.container.appendChild(
+      DomHelper.createSectionHeader(
+        'Sessões & Agenda da Mesa',
+        state.activeCampaignId
+          ? `Mesa ativa: ${state.activeCampaignName} • Calendário, histórico, XP e lembretes.`
+          : 'Selecione uma campanha na barra lateral para acompanhar as sessões.',
+        'bi-calendar2-week-fill',
+        actions
+      )
+    );
 
     if (!state.activeCampaignId) {
       this.container.appendChild(
-        DomHelper.createElement('div', {
-          className: 'alert alert-secondary small',
-          text: 'Nenhuma campanha selecionada.'
-        })
+        DomHelper.createEmptyState(
+          'bi-calendar-x',
+          'Nenhuma campanha selecionada',
+          'Selecione uma campanha na barra lateral para visualizar a agenda e histórico de sessões.'
+        )
       );
       return;
     }
@@ -72,21 +94,23 @@ export class SessionView {
     } catch (error) {
       this.container.appendChild(
         DomHelper.createElement('div', {
-          className: 'alert alert-danger small',
+          className: 'alert vtt-alert-danger small',
           text: error instanceof Error ? error.message : 'Erro ao carregar sessões.'
         })
       );
       return;
     }
 
-    const isDm = state.currentUser.role === 'DM';
-    const row = DomHelper.createElement('div', { className: 'row g-4' });
+    this.container.appendChild(this.buildScheduleSummaryRow(state));
+
+    if (isDm && (this.showSessionForm || this.editingSessionId !== null)) {
+      this.container.appendChild(this.buildSessionFormCard(state));
+    }
+
+    const row = DomHelper.createElement('div', { className: 'row g-4 mt-1' });
     const leftCol = DomHelper.createElement('div', { className: 'col-12 col-xl-7 vstack gap-4' });
     const rightCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-4' });
 
-    if (isDm) {
-      leftCol.appendChild(this.buildSessionFormCard(state));
-    }
     leftCol.appendChild(this.buildSessionHistoryCard(isDm, state.activeCampaignId));
 
     if (isDm) {
@@ -96,6 +120,43 @@ export class SessionView {
 
     row.append(leftCol, rightCol);
     this.container.appendChild(row);
+  }
+
+  private buildScheduleSummaryRow(state: SessionViewState): HTMLElement {
+    const sorted = [...this.sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
+    const latestSession = sorted[0] ?? null;
+    const totalXp = this.sessions.reduce((sum, s) => sum + s.xpDistributed, 0);
+    const nextDate = state.activeCampaignNextSession ?? latestSession?.nextSessionDate ?? null;
+
+    const row = DomHelper.createElement('div', { className: 'row g-3 mb-4' });
+    const tiles: Array<[string, string, string, string]> = [
+      [
+        'Próxima Sessão',
+        DomHelper.formatDateTime(nextDate),
+        'bi-calendar-check-fill',
+        nextDate ? 'Agendamento ativo' : 'Defina ao registrar sessão ou em Configurações'
+      ],
+      [
+        'Sessões Concluídas',
+        String(this.sessions.length),
+        'bi-journal-check',
+        latestSession ? `Última: Sessão #${latestSession.sessionNumber}` : 'Nenhuma ainda'
+      ],
+      [
+        'XP Distribuído',
+        `${totalXp.toLocaleString('pt-BR')} XP`,
+        'bi-award-fill',
+        'Total acumulado na campanha'
+      ]
+    ];
+
+    for (const [label, value, icon, hint] of tiles) {
+      const col = DomHelper.createElement('div', { className: 'col-12 col-md-4' });
+      col.appendChild(DomHelper.createStatTile(label, value, icon, hint));
+      row.appendChild(col);
+    }
+
+    return row;
   }
 
   private buildSessionFormCard(state: SessionViewState): HTMLElement {
@@ -108,17 +169,20 @@ export class SessionView {
       editing?.sessionNumber ??
       (this.sessions.length > 0 ? Math.max(...this.sessions.map((s) => s.sessionNumber)) + 1 : 1);
 
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
-
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        text: editing ? `Editar Sessão #${editing.sessionNumber}` : 'Registrar Nova Sessão'
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 mb-4' });
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0',
+            text: editing ? `Editar Sessão #${editing.sessionNumber}` : 'Registrar Nova Sessão'
+          })
+        ]
       })
     );
 
-    const form = DomHelper.createElement('form', { className: 'row g-2' });
+    const form = DomHelper.createElement('form', { className: 'row g-3' });
 
     const numIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
@@ -152,7 +216,7 @@ export class SessionView {
         rows: '3',
         required: 'true',
         maxlength: '5000',
-        placeholder: 'Resumo dos acontecimentos, combates e ganchos...'
+        placeholder: 'Resumo dos acontecimentos, combates, tesouros e ganchos...'
       }
     });
     summaryIn.value = editing?.summary ?? '';
@@ -164,10 +228,10 @@ export class SessionView {
     applyXpCheck.checked = !editing;
 
     form.append(
-      this.field('Nº Sessão', numIn, 'col-4 col-md-3'),
-      this.field('Data da Sessão', dateIn, 'col-8 col-md-5'),
-      this.field('XP Distribuído', xpIn, 'col-12 col-md-4'),
-      this.field('Próxima Sessão (Opcional)', nextDateIn, 'col-12'),
+      this.field('Nº Sessão', numIn, 'col-4 col-md-2'),
+      this.field('Data da Sessão', dateIn, 'col-8 col-md-4'),
+      this.field('XP Distribuído', xpIn, 'col-12 col-md-2'),
+      this.field('Próxima Sessão (Agendamento)', nextDateIn, 'col-12 col-md-4'),
       this.field('Resumo dos Acontecimentos', summaryIn, 'col-12')
     );
 
@@ -188,28 +252,28 @@ export class SessionView {
       form.appendChild(checkCol);
     }
 
-    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2 mt-2' });
+    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2' });
     btns.appendChild(
       DomHelper.createElement('button', {
-        className: 'btn btn-warning btn-sm fw-semibold',
+        className: 'btn btn-vtt-gold btn-sm',
         attrs: { type: 'submit' },
         text: editing ? 'Salvar Sessão' : 'Registrar Sessão'
       })
     );
-    if (editing) {
-      const cancel = DomHelper.createElement('button', {
-        className: 'btn btn-outline-secondary btn-sm',
-        attrs: { type: 'button' },
-        text: 'Cancelar'
-      });
-      cancel.addEventListener('click', () => {
-        this.editingSessionId = null;
-        if (this.lastState) {
-          void this.render(this.lastState);
-        }
-      });
-      btns.appendChild(cancel);
-    }
+
+    const cancel = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm',
+      attrs: { type: 'button' },
+      text: 'Cancelar'
+    });
+    cancel.addEventListener('click', () => {
+      this.editingSessionId = null;
+      this.showSessionForm = false;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+    btns.appendChild(cancel);
     form.appendChild(btns);
 
     form.addEventListener('submit', (event) => {
@@ -229,36 +293,47 @@ export class SessionView {
       void this.handleSaveSession(input);
     });
 
-    body.appendChild(form);
-    card.appendChild(body);
+    card.appendChild(form);
     return card;
   }
 
   private buildSessionHistoryCard(isDm: boolean, campaignId: number): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        children: [DomHelper.icon('bi-clock-history', 'me-2 text-warning'), 'Histórico de Sessões']
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-clock-history'), 'Histórico de Sessões']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: `${this.sessions.length} registro(s)`
+          })
+        ]
       })
     );
 
     if (this.sessions.length === 0) {
-      body.appendChild(
-        DomHelper.createElement('div', {
-          className: 'alert alert-secondary mb-0 small',
-          text: 'Nenhuma sessão registrada para esta campanha.'
-        })
+      card.appendChild(
+        DomHelper.createEmptyState(
+          'bi-journal-plus',
+          'Nenhuma sessão registrada ainda',
+          isDm
+            ? 'Clique em "Registrar Sessão" acima para documentar a primeira partida e distribuir XP.'
+            : 'O Mestre ainda não registrou sessões para esta campanha.'
+        )
       );
-      card.appendChild(body);
       return card;
     }
 
+    const sorted = [...this.sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
     const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
-    for (const session of this.sessions) {
-      const item = DomHelper.createElement('div', { className: 'p-3 rpg-subcard' });
+
+    for (const session of sorted) {
+      const item = DomHelper.createElement('article', { className: 'vtt-subcard p-3' });
 
       const top = DomHelper.createElement('div', {
         className: 'd-flex flex-wrap justify-content-between align-items-start gap-2 mb-2',
@@ -266,29 +341,29 @@ export class SessionView {
           DomHelper.createElement('div', {
             children: [
               DomHelper.createElement('div', {
-                className: 'fw-bold text-light',
+                className: 'fw-bold text-gold',
                 text: `Sessão #${session.sessionNumber}`
               }),
               DomHelper.createElement('div', {
-                className: 'small text-secondary',
+                className: 'xsmall vtt-muted',
                 text: `Realizada em ${DomHelper.formatDateTime(session.sessionDate)}${
                   session.nextSessionDate
-                    ? ` • Próx.: ${DomHelper.formatDateTime(session.nextSessionDate)}`
+                    ? ` • Próxima: ${DomHelper.formatDateTime(session.nextSessionDate)}`
                     : ''
                 }`
               })
             ]
           }),
           DomHelper.createElement('div', {
-            className: 'd-flex gap-1',
+            className: 'd-flex flex-wrap gap-1',
             children: [
               DomHelper.createElement('span', {
-                className: 'badge text-bg-warning',
+                className: 'vtt-badge vtt-badge-gold',
                 text: `+${session.xpDistributed} XP`
               }),
               session.reminderSent
                 ? DomHelper.createElement('span', {
-                    className: 'badge text-bg-success',
+                    className: 'vtt-badge vtt-badge-success',
                     text: 'Lembrete enviado'
                   })
                 : null
@@ -298,16 +373,19 @@ export class SessionView {
       });
 
       const summary = DomHelper.createElement('p', {
-        className: 'small text-light rpg-pre mb-2',
+        className: 'small rpg-pre mb-2',
         text: session.summary
       });
 
       item.append(top, summary);
 
       if (isDm) {
-        const acts = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2 mt-2' });
+        const acts = DomHelper.createElement('div', {
+          className: 'd-flex flex-wrap gap-2 mt-2 pt-2 border-top border-secondary-subtle'
+        });
+
         const remindBtn = DomHelper.createElement('button', {
-          className: 'btn btn-outline-success btn-sm',
+          className: 'btn btn-vtt-gold-outline btn-sm',
           attrs: { type: 'button' },
           children: [DomHelper.icon('bi-whatsapp', 'me-1'), 'Notificar Jogadores']
         });
@@ -316,20 +394,21 @@ export class SessionView {
         );
 
         const editBtn = DomHelper.createElement('button', {
-          className: 'btn btn-outline-light btn-sm',
-          attrs: { type: 'button' },
-          children: [DomHelper.icon('bi-pencil')]
+          className: 'btn btn-vtt-outline btn-sm',
+          attrs: { type: 'button', title: 'Editar sessão' },
+          children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
         });
         editBtn.addEventListener('click', () => {
           this.editingSessionId = session.id;
+          this.showSessionForm = true;
           if (this.lastState) {
             void this.render(this.lastState);
           }
         });
 
         const delBtn = DomHelper.createElement('button', {
-          className: 'btn btn-outline-danger btn-sm',
-          attrs: { type: 'button' },
+          className: 'btn btn-vtt-danger-outline btn-sm',
+          attrs: { type: 'button', title: 'Excluir sessão' },
           children: [DomHelper.icon('bi-trash')]
         });
         delBtn.addEventListener('click', () => void this.handleDeleteSession(session));
@@ -341,19 +420,22 @@ export class SessionView {
       list.appendChild(item);
     }
 
-    body.appendChild(list);
-    card.appendChild(body);
+    card.appendChild(list);
     return card;
   }
 
   private buildWhatsAppDispatchCard(campaignId: number): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        children: [DomHelper.icon('bi-whatsapp', 'me-2 text-success'), 'Disparo Rápido WhatsApp']
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-whatsapp'), 'Lembretes de Sessão (WhatsApp)']
+          })
+        ]
       })
     );
 
@@ -362,12 +444,12 @@ export class SessionView {
       attrs: {
         rows: '3',
         maxlength: '1500',
-        placeholder: 'Deixe em branco para usar a mensagem padrão com data da próxima sessão...'
+        placeholder: 'Deixe em branco para usar a mensagem padrão com a data da próxima sessão...'
       }
     });
 
     const sendBtn = DomHelper.createElement('button', {
-      className: 'btn btn-success btn-sm w-100 fw-semibold',
+      className: 'btn btn-vtt-gold btn-sm w-100',
       attrs: { type: 'button' },
       children: [DomHelper.icon('bi-send', 'me-1'), 'Enviar Lembrete para o Grupo Ativo']
     });
@@ -375,35 +457,31 @@ export class SessionView {
       void this.handleSendReminder(campaignId, null, customMsgIn.value)
     );
 
-    body.append(customMsgIn, sendBtn);
+    card.append(customMsgIn, sendBtn);
 
     if (this.lastDispatchResults.length > 0) {
       const resultsBox = DomHelper.createElement('div', { className: 'vstack gap-2 mt-3' });
       for (const res of this.lastDispatchResults) {
-        const badgeClass =
-          res.status === 'SENT'
-            ? 'text-bg-success'
-            : res.status === 'LINK_GENERATED'
-              ? 'text-bg-info'
-              : 'text-bg-danger';
-
         const row = DomHelper.createElement('div', {
-          className: 'p-2 rpg-subcard d-flex justify-content-between align-items-center gap-2',
+          className: 'vtt-subcard p-2 px-3 d-flex justify-content-between align-items-center gap-2',
           children: [
             DomHelper.createElement('div', {
-              className: 'small',
+              className: 'min-w-0',
               children: [
                 DomHelper.createElement('div', {
-                  className: 'fw-semibold',
+                  className: 'small fw-semibold text-truncate',
                   text: `${res.playerName} (${res.phone})`
                 }),
-                DomHelper.createElement('div', { className: 'text-secondary', text: res.detail })
+                DomHelper.createElement('div', { className: 'xsmall vtt-muted text-truncate', text: res.detail })
               ]
             }),
             DomHelper.createElement('div', {
-              className: 'd-flex align-items-center gap-1',
+              className: 'd-flex align-items-center gap-1 flex-shrink-0',
               children: [
-                DomHelper.createElement('span', { className: `badge ${badgeClass}`, text: res.status })
+                DomHelper.createElement('span', {
+                  className: DomHelper.getStatusBadgeClass(res.status),
+                  text: res.status
+                })
               ]
             })
           ]
@@ -411,7 +489,7 @@ export class SessionView {
 
         if (res.waMeUrl) {
           const openBtn = DomHelper.createElement('button', {
-            className: 'btn btn-outline-success btn-sm',
+            className: 'btn btn-vtt-outline btn-sm',
             attrs: { type: 'button', title: 'Abrir no WhatsApp' },
             children: [DomHelper.icon('bi-box-arrow-up-right')]
           });
@@ -421,55 +499,58 @@ export class SessionView {
 
         resultsBox.appendChild(row);
       }
-      body.appendChild(resultsBox);
+      card.appendChild(resultsBox);
     }
 
-    card.appendChild(body);
     return card;
   }
 
   private buildNotificationLogsCard(): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        children: [DomHelper.icon('bi-card-checklist', 'me-2 text-warning'), 'Histórico de Notificações']
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-card-checklist'), 'Histórico de Notificações']
+          })
+        ]
       })
     );
 
     if (this.logs.length === 0) {
-      body.appendChild(
+      card.appendChild(
         DomHelper.createElement('p', {
-          className: 'small text-secondary mb-0',
+          className: 'small vtt-muted mb-0',
           text: 'Nenhuma notificação registrada nesta campanha.'
         })
       );
-      card.appendChild(body);
       return card;
     }
 
     const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
-    for (const log of this.logs.slice(0, 12)) {
+    for (const log of this.logs.slice(0, 10)) {
       list.appendChild(
         DomHelper.createElement('div', {
-          className: 'p-2 rpg-subcard small',
+          className: 'vtt-subcard p-2 px-3',
           children: [
             DomHelper.createElement('div', {
-              className: 'd-flex justify-content-between',
+              className: 'd-flex justify-content-between align-items-center gap-2',
               children: [
                 DomHelper.createElement('strong', {
-                  text: `${log.playerName ?? log.recipientPhone}`
+                  className: 'small text-truncate',
+                  text: log.playerName ?? log.recipientPhone
                 }),
                 DomHelper.createElement('span', {
-                  className: 'badge text-bg-secondary',
+                  className: DomHelper.getStatusBadgeClass(log.status),
                   text: log.status
                 })
               ]
             }),
             DomHelper.createElement('div', {
-              className: 'text-secondary',
+              className: 'xsmall vtt-muted text-truncate',
               text: `${DomHelper.formatDateTime(log.sentAt)} • ${log.responseInfo}`
             })
           ]
@@ -477,15 +558,14 @@ export class SessionView {
       );
     }
 
-    body.appendChild(list);
-    card.appendChild(body);
+    card.appendChild(list);
     return card;
   }
 
   private field(label: string, control: HTMLElement, colClass: string): HTMLElement {
     const col = DomHelper.createElement('div', { className: colClass });
     col.append(
-      DomHelper.createElement('label', { className: 'form-label small mb-1', text: label }),
+      DomHelper.createElement('label', { className: 'form-label xsmall vtt-label mb-1', text: label }),
       control
     );
     return col;
@@ -501,6 +581,7 @@ export class SessionView {
         await this.api.createSession(input);
         DomHelper.showToast('Sessão registrada com sucesso!', 'success');
       }
+      this.showSessionForm = false;
       await this.onSessionsUpdated();
     } catch (error) {
       DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao salvar sessão.', 'danger');
@@ -515,6 +596,7 @@ export class SessionView {
       await this.api.deleteSession(session.id);
       if (this.editingSessionId === session.id) {
         this.editingSessionId = null;
+        this.showSessionForm = false;
       }
       DomHelper.showToast('Sessão excluída.', 'info');
       await this.onSessionsUpdated();

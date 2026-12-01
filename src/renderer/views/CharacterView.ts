@@ -16,53 +16,78 @@ export interface CharacterViewState {
 }
 
 /**
- * View de Personagens e Inventário de Itens (RF03 e RF04).
+ * View de Personagens (fichas D&D 5e com atributos, modificadores, PV, CA, XP e atalho para inventário).
  */
 export class CharacterView {
   private readonly container = DomHelper.byId<HTMLDivElement>('view-characters');
   private readonly api: ApiClient;
+  private readonly onOpenInventory?: (characterId: number) => void;
+  private readonly onDataChanged?: () => Promise<void>;
 
   private characters: CharacterDTO[] = [];
   private selectedCharacter: CharacterDTO | null = null;
   private editingCharacterId: number | null = null;
-  private lastState: CharacterViewState | null = null;
+  private showForm = false;
+  private searchFilter = '';
   private equipSearchResults: DndApiSearchResult[] = [];
+  private lastState: CharacterViewState | null = null;
 
-  constructor(api: ApiClient) {
+  constructor(
+    api: ApiClient,
+    onOpenInventory?: (characterId: number) => void,
+    onDataChanged?: () => Promise<void>
+  ) {
     this.api = api;
+    this.onOpenInventory = onOpenInventory;
+    this.onDataChanged = onDataChanged;
   }
 
   public async render(state: CharacterViewState): Promise<void> {
     this.lastState = state;
     DomHelper.clear(this.container);
 
-    const header = DomHelper.createElement('div', {
-      className: 'd-flex flex-wrap justify-content-between align-items-center mb-4 gap-2',
-      children: [
-        DomHelper.createElement('div', {
-          children: [
-            DomHelper.createElement('h2', {
-              className: 'h4 fw-bold text-gold mb-1',
-              text: 'Personagens & Inventário'
-            }),
-            DomHelper.createElement('p', {
-              className: 'text-secondary small mb-0',
-              text: state.activeCampaignId
-                ? `Campanha ativa: ${state.activeCampaignName}`
-                : 'Selecione uma campanha na barra lateral para gerenciar as fichas.'
-            })
-          ]
-        })
-      ]
-    });
-    this.container.appendChild(header);
+    const canCreate = this.getSelectablePlayers(state).length > 0 && state.activeCampaignId !== null;
+    const actions: HTMLElement[] = [];
+
+    if (canCreate) {
+      const toggleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [
+          DomHelper.icon(this.showForm ? 'bi-x-lg' : 'bi-person-plus-fill', 'me-1'),
+          this.showForm ? 'Fechar Formulário' : 'Novo Personagem'
+        ]
+      });
+      toggleBtn.addEventListener('click', () => {
+        this.showForm = !this.showForm;
+        if (!this.showForm) {
+          this.editingCharacterId = null;
+        }
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+      actions.push(toggleBtn);
+    }
+
+    this.container.appendChild(
+      DomHelper.createSectionHeader(
+        'Personagens da Campanha',
+        state.activeCampaignId
+          ? `Mesa ativa: ${state.activeCampaignName} • Fichas, modificadores, PV, CA e progressão de XP.`
+          : 'Selecione uma campanha na barra lateral para consultar e gerenciar fichas.',
+        'bi-person-vcard-fill',
+        actions
+      )
+    );
 
     if (!state.activeCampaignId) {
       this.container.appendChild(
-        DomHelper.createElement('div', {
-          className: 'alert alert-secondary small',
-          text: 'Nenhuma campanha selecionada. Crie ou selecione uma campanha em "Campanhas & Grupos".'
-        })
+        DomHelper.createEmptyState(
+          'bi-person-badge',
+          'Nenhuma campanha selecionada',
+          'Selecione ou crie uma campanha para visualizar e editar as fichas dos personagens.'
+        )
       );
       return;
     }
@@ -78,24 +103,44 @@ export class CharacterView {
     } catch (error) {
       this.container.appendChild(
         DomHelper.createElement('div', {
-          className: 'alert alert-danger small',
+          className: 'alert vtt-alert-danger small',
           text: error instanceof Error ? error.message : 'Erro ao carregar personagens.'
         })
       );
       return;
     }
 
+    if (this.showForm || this.editingCharacterId !== null) {
+      this.container.appendChild(this.buildCharacterFormCard(state));
+    }
+
     const row = DomHelper.createElement('div', { className: 'row g-4' });
-    const leftCol = DomHelper.createElement('div', { className: 'col-12 col-xl-7 vstack gap-4' });
-    const rightCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-4' });
+    const listCol = DomHelper.createElement('div', {
+      className: this.selectedCharacter ? 'col-12 col-xl-7 vstack gap-3' : 'col-12 vstack gap-3'
+    });
 
-    leftCol.appendChild(this.buildCharacterListCard(state));
-    leftCol.appendChild(this.buildCharacterFormCard(state));
+    listCol.appendChild(this.buildFilterBar());
+    listCol.appendChild(this.buildCharacterList(state));
+    row.appendChild(listCol);
 
-    rightCol.appendChild(this.buildCharacterSheetAndInventoryCard(state));
+    if (this.selectedCharacter) {
+      const detailCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-3' });
+      detailCol.appendChild(this.buildSelectedSheetPanel(state, this.selectedCharacter));
+      row.appendChild(detailCol);
+    }
 
-    row.append(leftCol, rightCol);
     this.container.appendChild(row);
+  }
+
+  private getSelectablePlayers(state: CharacterViewState): PlayerDTO[] {
+    if (state.currentUser.role === 'DM') {
+      return state.players;
+    }
+    return state.players.filter(
+      (p) =>
+        p.userId === state.currentUser.id ||
+        (Boolean(p.email) && p.email.toLowerCase() === state.currentUser.email.toLowerCase())
+    );
   }
 
   private canModifyCharacter(character: CharacterDTO, state: CharacterViewState): boolean {
@@ -108,160 +153,255 @@ export class CharacterView {
     }
     return (
       player.userId === state.currentUser.id ||
-      (Boolean(player.email) &&
-        player.email.toLowerCase() === state.currentUser.email.toLowerCase())
+      (Boolean(player.email) && player.email.toLowerCase() === state.currentUser.email.toLowerCase())
     );
   }
 
-  private buildCharacterListCard(state: CharacterViewState): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+  private buildFilterBar(): HTMLElement {
+    const bar = DomHelper.createElement('div', {
+      className: 'vtt-card p-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2'
+    });
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        children: [DomHelper.icon('bi-person-badge', 'me-2 text-warning'), 'Fichas da Campanha']
-      })
-    );
+    const input = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: {
+        type: 'search',
+        placeholder: 'Filtrar por nome, raça, classe ou jogador...'
+      }
+    });
+    input.style.maxWidth = '340px';
+    input.value = this.searchFilter;
 
-    if (this.characters.length === 0) {
-      body.appendChild(
-        DomHelper.createElement('div', {
-          className: 'alert alert-secondary mb-0 small',
-          text: 'Nenhum personagem cadastrado nesta campanha.'
-        })
+    input.addEventListener('input', () => {
+      this.searchFilter = input.value;
+      const listHost = this.container.querySelector('#character-cards-host');
+      if (listHost && this.lastState) {
+        const replacement = this.buildCharacterCardsContainer(this.lastState);
+        listHost.replaceWith(replacement);
+      }
+    });
+
+    const countBadge = DomHelper.createElement('span', {
+      className: 'vtt-badge vtt-badge-neutral',
+      text: `${this.characters.length} ficha(s) na campanha`
+    });
+
+    bar.append(input, countBadge);
+    return bar;
+  }
+
+  private buildCharacterList(state: CharacterViewState): HTMLElement {
+    return this.buildCharacterCardsContainer(state);
+  }
+
+  private buildCharacterCardsContainer(state: CharacterViewState): HTMLElement {
+    const host = DomHelper.createElement('div', {
+      className: 'vstack gap-3',
+      attrs: { id: 'character-cards-host' }
+    });
+
+    const term = this.searchFilter.trim().toLowerCase();
+    const filtered = term
+      ? this.characters.filter(
+          (c) =>
+            c.name.toLowerCase().includes(term) ||
+            c.race.toLowerCase().includes(term) ||
+            c.characterClass.toLowerCase().includes(term) ||
+            (c.playerName ?? '').toLowerCase().includes(term)
+        )
+      : this.characters;
+
+    if (filtered.length === 0) {
+      host.appendChild(
+        DomHelper.createEmptyState(
+          'bi-person-x',
+          term ? 'Nenhum personagem encontrado no filtro' : 'Nenhum personagem nesta campanha',
+          term
+            ? 'Tente outro termo de busca.'
+            : 'Clique em "Novo Personagem" acima para criar a primeira ficha da mesa.'
+        )
       );
-      card.appendChild(body);
-      return card;
+      return host;
     }
 
-    const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
-    for (const char of this.characters) {
-      const isSelected = this.selectedCharacter?.id === char.id;
-      const expectedLevel = DomHelper.getLevelFromXp(char.xp);
-      const profBonus = DomHelper.getProficiencyBonus(char.level);
-      const canEdit = this.canModifyCharacter(char, state);
+    for (const char of filtered) {
+      host.appendChild(this.buildCharacterCard(char, state));
+    }
 
-      const box = DomHelper.createElement('div', {
-        className: `p-3 rpg-subcard ${isSelected ? 'border-warning' : ''}`
-      });
+    return host;
+  }
 
-      const top = DomHelper.createElement('div', {
-        className: 'd-flex flex-wrap justify-content-between align-items-start gap-2 mb-2',
-        children: [
-          DomHelper.createElement('div', {
-            children: [
-              DomHelper.createElement('div', { className: 'fw-bold text-light', text: char.name }),
-              DomHelper.createElement('div', {
-                className: 'small text-secondary',
-                text: `${char.race} • ${char.characterClass} • Nível ${char.level} • Jogador: ${
-                  char.playerName ?? `#${char.playerId}`
-                }`
-              })
-            ]
-          }),
-          DomHelper.createElement('div', {
-            className: 'd-flex flex-wrap gap-1',
-            children: [
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-danger',
-                text: `PV ${char.hpCurrent}/${char.hpMax}`
-              }),
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-primary',
-                text: `CA ${char.armorClass}`
-              }),
-              DomHelper.createElement('span', {
-                className: 'badge text-bg-dark border border-secondary',
-                text: `Prof +${profBonus}`
-              }),
-              expectedLevel > char.level
-                ? DomHelper.createElement('span', {
-                    className: 'badge text-bg-warning',
-                    text: `XP p/ Nível ${expectedLevel}!`
-                  })
-                : null
-            ]
-          })
-        ]
-      });
+  private buildCharacterCard(char: CharacterDTO, state: CharacterViewState): HTMLElement {
+    const isSelected = this.selectedCharacter?.id === char.id;
+    const canEdit = this.canModifyCharacter(char, state);
+    const profBonus = DomHelper.getProficiencyBonus(char.level);
+    const expectedLevel = DomHelper.getLevelFromXp(char.xp);
+    const xpInfo = DomHelper.getXpProgress(char.xp, char.level);
+    const hpPercent = char.hpMax > 0 ? (char.hpCurrent / char.hpMax) * 100 : 0;
 
-      const statsGrid = DomHelper.createElement('div', { className: 'row g-2 mb-3' });
-      const abilities: Array<[string, number]> = [
-        ['FOR', char.strength],
-        ['DES', char.dexterity],
-        ['CON', char.constitution],
-        ['INT', char.intelligence],
-        ['SAB', char.wisdom],
-        ['CAR', char.charisma]
-      ];
-      for (const [label, score] of abilities) {
-        const col = DomHelper.createElement('div', { className: 'col-4 col-sm-2' });
-        col.appendChild(
-          DomHelper.createElement('div', {
-            className: 'ability-box',
-            children: [
-              DomHelper.createElement('div', { className: 'ability-label', text: label }),
-              DomHelper.createElement('div', {
-                className: 'ability-mod',
-                text: DomHelper.formatModifier(score)
-              }),
-              DomHelper.createElement('div', { className: 'ability-score', text: String(score) })
-            ]
-          })
-        );
-        statsGrid.appendChild(col);
-      }
+    const card = DomHelper.createElement('article', {
+      className: `vtt-char-card ${isSelected ? 'is-selected' : ''}`
+    });
 
-      const actions = DomHelper.createElement('div', {
-        className: 'd-flex flex-wrap justify-content-between align-items-center gap-2',
-        children: [
-          DomHelper.createElement('span', {
-            className: 'small text-secondary',
-            text: `XP acumulado: ${char.xp.toLocaleString('pt-BR')}`
-          })
-        ]
-      });
+    const header = DomHelper.createElement('div', {
+      className: 'd-flex flex-wrap justify-content-between align-items-start gap-2 mb-3',
+      children: [
+        DomHelper.createElement('div', {
+          className: 'd-flex align-items-center gap-3 min-w-0',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'vtt-portrait',
+              children: [
+                DomHelper.getInitials(char.name),
+                DomHelper.createElement('span', {
+                  className: 'vtt-portrait-badge',
+                  children: [DomHelper.icon(DomHelper.getClassIcon(char.characterClass))]
+                })
+              ]
+            }),
+            DomHelper.createElement('div', {
+              className: 'min-w-0',
+              children: [
+                DomHelper.createElement('h3', {
+                  className: 'h6 fw-bold mb-0 text-truncate',
+                  text: char.name
+                }),
+                DomHelper.createElement('div', {
+                  className: 'xsmall vtt-muted',
+                  text: `${char.race} • ${char.characterClass} • Nível ${char.level} • Jogador: ${
+                    char.playerName ?? `#${char.playerId}`
+                  }`
+                })
+              ]
+            })
+          ]
+        }),
+        DomHelper.createElement('div', {
+          className: 'd-flex flex-wrap align-items-center gap-1',
+          children: [
+            DomHelper.createElement('span', {
+              className: 'vtt-badge vtt-badge-gold',
+              text: `CA ${char.armorClass}`
+            }),
+            DomHelper.createElement('span', {
+              className: 'vtt-badge vtt-badge-neutral',
+              text: `Prof +${profBonus}`
+            }),
+            expectedLevel > char.level
+              ? DomHelper.createElement('span', {
+                  className: 'vtt-badge vtt-badge-success',
+                  text: `Pronto p/ Nv ${expectedLevel}`
+                })
+              : null
+          ]
+        })
+      ]
+    });
 
-      const btnGroup = DomHelper.createElement('div', { className: 'd-flex gap-2' });
-      const sheetBtn = DomHelper.createElement('button', {
-        className: `btn btn-sm ${isSelected ? 'btn-warning' : 'btn-outline-warning'}`,
+    // Barra de PV + ajuste rápido (-1 / +1)
+    const hpHeader = DomHelper.createElement('div', {
+      className: 'd-flex justify-content-between align-items-center xsmall mb-1',
+      children: [
+        DomHelper.createElement('span', { className: 'vtt-muted', text: 'Pontos de Vida (PV)' }),
+        DomHelper.createElement('div', {
+          className: 'd-flex align-items-center gap-1',
+          children: [
+            canEdit ? this.createHpDeltaButton(char, -1) : null,
+            DomHelper.createElement('span', {
+              className: 'fw-semibold px-1',
+              text: `${char.hpCurrent} / ${char.hpMax}`
+            }),
+            canEdit ? this.createHpDeltaButton(char, 1) : null
+          ]
+        })
+      ]
+    });
+
+    const xpHeader = DomHelper.createElement('div', {
+      className: 'd-flex justify-content-between xsmall mb-1 mt-2',
+      children: [
+        DomHelper.createElement('span', { className: 'vtt-muted', text: 'Experiência (XP)' }),
+        DomHelper.createElement('span', {
+          className: 'vtt-muted',
+          text: xpInfo.nextLevelXp
+            ? `${char.xp.toLocaleString('pt-BR')} / ${xpInfo.nextLevelXp.toLocaleString('pt-BR')} XP`
+            : `${char.xp.toLocaleString('pt-BR')} XP (Nível Máximo)`
+        })
+      ]
+    });
+
+    const vitals = DomHelper.createElement('div', {
+      className: 'mb-3',
+      children: [
+        hpHeader,
+        DomHelper.createProgressBar(hpPercent, 'hp', `PV de ${char.name}`),
+        xpHeader,
+        DomHelper.createProgressBar(xpInfo.percent, 'xp', `XP de ${char.name}`)
+      ]
+    });
+
+    const statsGrid = DomHelper.createAbilityGrid(char);
+
+    const footer = DomHelper.createElement('div', {
+      className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top border-secondary-subtle'
+    });
+
+    const leftBtns = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2' });
+    const detailBtn = DomHelper.createElement('button', {
+      className: `btn btn-sm ${isSelected ? 'btn-vtt-gold' : 'btn-vtt-gold-outline'}`,
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-journal-bookmark', 'me-1'), isSelected ? 'Ficha Aberta' : 'Inspecionar']
+    });
+    detailBtn.addEventListener('click', () => void this.selectCharacter(char.id));
+    leftBtns.appendChild(detailBtn);
+
+    if (this.onOpenInventory) {
+      const invModuleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm',
         attrs: { type: 'button' },
-        children: [DomHelper.icon('bi-backpack', 'me-1'), 'Ficha & Inventário']
+        children: [DomHelper.icon('bi-backpack2', 'me-1'), 'Abrir Inventário']
       });
-      sheetBtn.addEventListener('click', () => void this.selectCharacter(char.id));
-      btnGroup.appendChild(sheetBtn);
-
-      if (canEdit) {
-        const editBtn = DomHelper.createElement('button', {
-          className: 'btn btn-sm btn-outline-light',
-          attrs: { type: 'button' },
-          children: [DomHelper.icon('bi-pencil')]
-        });
-        editBtn.addEventListener('click', () => {
-          this.editingCharacterId = char.id;
-          if (this.lastState) {
-            void this.render(this.lastState);
-          }
-        });
-
-        const delBtn = DomHelper.createElement('button', {
-          className: 'btn btn-sm btn-outline-danger',
-          attrs: { type: 'button' },
-          children: [DomHelper.icon('bi-trash')]
-        });
-        delBtn.addEventListener('click', () => void this.handleDeleteCharacter(char));
-        btnGroup.append(editBtn, delBtn);
-      }
-
-      actions.appendChild(btnGroup);
-      box.append(top, statsGrid, actions);
-      list.appendChild(box);
+      invModuleBtn.addEventListener('click', () => this.onOpenInventory?.(char.id));
+      leftBtns.appendChild(invModuleBtn);
     }
 
-    body.appendChild(list);
-    card.appendChild(body);
+    const rightBtns = DomHelper.createElement('div', { className: 'd-flex gap-1' });
+    if (canEdit) {
+      const editBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm',
+        attrs: { type: 'button', title: 'Editar ficha' },
+        children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
+      });
+      editBtn.addEventListener('click', () => {
+        this.editingCharacterId = char.id;
+        this.showForm = true;
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+
+      const delBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-danger-outline btn-sm',
+        attrs: { type: 'button', title: 'Excluir personagem' },
+        children: [DomHelper.icon('bi-trash')]
+      });
+      delBtn.addEventListener('click', () => void this.handleDeleteCharacter(char));
+      rightBtns.append(editBtn, delBtn);
+    }
+
+    footer.append(leftBtns, rightBtns);
+    card.append(header, vitals, statsGrid, footer);
     return card;
+  }
+
+  private createHpDeltaButton(char: CharacterDTO, delta: number): HTMLButtonElement {
+    const btn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm py-0 px-1 xsmall',
+      attrs: { type: 'button', title: delta > 0 ? 'Curar +1 PV' : 'Dano -1 PV' },
+      text: delta > 0 ? '+1' : '-1'
+    });
+    btn.addEventListener('click', () => void this.handleQuickHpAdjust(char, delta));
+    return btn;
   }
 
   private buildCharacterFormCard(state: CharacterViewState): HTMLElement {
@@ -270,33 +410,28 @@ export class CharacterView {
         ? this.characters.find((c) => c.id === this.editingCharacterId) ?? null
         : null;
 
-    const selectablePlayers =
-      state.currentUser.role === 'DM'
-        ? state.players
-        : state.players.filter(
-            (p) =>
-              p.userId === state.currentUser.id ||
-              (Boolean(p.email) && p.email.toLowerCase() === state.currentUser.email.toLowerCase())
-          );
+    const selectablePlayers = this.getSelectablePlayers(state);
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 mb-4' });
 
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
-
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        text: editing ? `Editar Personagem: ${editing.name}` : 'Novo Personagem'
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0',
+            text: editing ? `Editar Ficha: ${editing.name}` : 'Criar Novo Personagem'
+          })
+        ]
       })
     );
 
     if (selectablePlayers.length === 0) {
-      body.appendChild(
+      card.appendChild(
         DomHelper.createElement('div', {
-          className: 'alert alert-warning small mb-0',
-          text: 'Cadastre um jogador (ou vincule seu e-mail em Campanhas & Grupos) antes de criar um personagem.'
+          className: 'alert vtt-alert-muted small mb-0',
+          text: 'Cadastre um jogador (ou vincule seu e-mail no módulo Jogadores) antes de criar um personagem.'
         })
       );
-      card.appendChild(body);
       return card;
     }
 
@@ -333,20 +468,20 @@ export class CharacterView {
 
     const notesIn = DomHelper.createElement('textarea', {
       className: 'form-control form-control-sm',
-      attrs: { rows: '2', maxlength: '3000', placeholder: 'Antecedente, magias preparadas, traços...' }
+      attrs: { rows: '2', maxlength: '3000', placeholder: 'Antecedente, magias preparadas, traços e perícias...' }
     });
     notesIn.value = editing?.notes ?? '';
 
     form.append(
-      this.field('Jogador', playerSelect, 'col-12 col-md-6'),
-      this.field('Nome do Personagem', nameIn, 'col-12 col-md-6'),
-      this.field('Raça', raceIn, 'col-6 col-md-4'),
-      this.field('Classe', classIn, 'col-6 col-md-4'),
+      this.field('Jogador', playerSelect, 'col-12 col-md-4'),
+      this.field('Nome do Personagem', nameIn, 'col-12 col-md-4'),
+      this.field('Raça', raceIn, 'col-6 col-md-2'),
+      this.field('Classe', classIn, 'col-6 col-md-2'),
       this.field('Nível', levelIn, 'col-4 col-md-2'),
       this.field('CA', acIn, 'col-4 col-md-2'),
-      this.field('PV Atual', hpCurIn, 'col-4 col-md-4'),
-      this.field('PV Máximo', hpMaxIn, 'col-6 col-md-4'),
-      this.field('XP', xpIn, 'col-6 col-md-4'),
+      this.field('PV Atual', hpCurIn, 'col-4 col-md-2'),
+      this.field('PV Máximo', hpMaxIn, 'col-6 col-md-3'),
+      this.field('XP Acumulado', xpIn, 'col-6 col-md-3'),
       this.field('FOR', strIn, 'col-4 col-md-2'),
       this.field('DES', dexIn, 'col-4 col-md-2'),
       this.field('CON', conIn, 'col-4 col-md-2'),
@@ -356,28 +491,28 @@ export class CharacterView {
       this.field('Notas da Ficha', notesIn, 'col-12')
     );
 
-    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2 mt-2' });
+    const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2 mt-3' });
     btns.appendChild(
       DomHelper.createElement('button', {
-        className: 'btn btn-warning btn-sm fw-semibold',
+        className: 'btn btn-vtt-gold btn-sm',
         attrs: { type: 'submit' },
         text: editing ? 'Salvar Ficha' : 'Criar Personagem'
       })
     );
-    if (editing) {
-      const cancel = DomHelper.createElement('button', {
-        className: 'btn btn-outline-secondary btn-sm',
-        attrs: { type: 'button' },
-        text: 'Cancelar'
-      });
-      cancel.addEventListener('click', () => {
-        this.editingCharacterId = null;
-        if (this.lastState) {
-          void this.render(this.lastState);
-        }
-      });
-      btns.appendChild(cancel);
-    }
+
+    const cancel = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm',
+      attrs: { type: 'button' },
+      text: 'Cancelar'
+    });
+    cancel.addEventListener('click', () => {
+      this.editingCharacterId = null;
+      this.showForm = false;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+    btns.appendChild(cancel);
     form.appendChild(btns);
 
     form.addEventListener('submit', (event) => {
@@ -407,61 +542,61 @@ export class CharacterView {
       void this.handleSaveCharacter(input);
     });
 
-    body.appendChild(form);
-    card.appendChild(body);
+    card.appendChild(form);
     return card;
   }
 
-  private buildCharacterSheetAndInventoryCard(state: CharacterViewState): HTMLElement {
-    const card = DomHelper.createElement('div', { className: 'card rpg-card' });
-    const body = DomHelper.createElement('div', { className: 'card-body' });
+  private buildSelectedSheetPanel(state: CharacterViewState, char: CharacterDTO): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+    const items = char.items ?? [];
+    const totalWeight = items.reduce((acc, item) => acc + item.quantity * item.weight, 0);
+    const capacity = char.strength * 15;
+    const canModify = this.canModifyCharacter(char, state);
 
-    body.appendChild(
-      DomHelper.createElement('h3', {
-        className: 'h6 fw-bold mb-3',
-        children: [DomHelper.icon('bi-backpack-fill', 'me-2 text-warning'), 'Inventário & Detalhes']
+    const closeBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-icon btn-sm',
+      attrs: { type: 'button', title: 'Fechar inspeção' },
+      children: [DomHelper.icon('bi-x-lg')]
+    });
+    closeBtn.addEventListener('click', () => {
+      this.selectedCharacter = null;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 text-truncate',
+            children: [DomHelper.icon('bi-backpack2-fill', 'me-2'), char.name]
+          }),
+          closeBtn
+        ]
       })
     );
 
-    if (!this.selectedCharacter) {
-      body.appendChild(
-        DomHelper.createElement('p', {
-          className: 'small text-secondary mb-0',
-          text: 'Clique em "Ficha & Inventário" em um personagem para gerenciar seus itens.'
-        })
-      );
-      card.appendChild(body);
-      return card;
-    }
-
-    const char = this.selectedCharacter;
-    const items = char.items ?? [];
-    const totalWeight = items.reduce((acc, item) => acc + item.quantity * item.weight, 0);
-    const canModify = this.canModifyCharacter(char, state);
-
-    body.appendChild(
+    card.appendChild(
       DomHelper.createElement('div', {
-        className: 'p-2 rpg-subcard mb-3',
+        className: 'vtt-subcard p-3 mb-3',
         children: [
-          DomHelper.createElement('div', { className: 'fw-bold text-gold', text: char.name }),
           DomHelper.createElement('div', {
-            className: 'small text-secondary',
-            text: `Peso total carregado: ${totalWeight.toFixed(2)} lb | Capacidade (15x FOR): ${
-              char.strength * 15
-            } lb`
+            className: 'xsmall vtt-muted mb-1',
+            text: `Carga: ${totalWeight.toFixed(2)} lb / ${capacity} lb (15 × FOR)`
           }),
           char.notes
-            ? DomHelper.createElement('div', {
-                className: 'small text-light mt-1 rpg-pre',
-                text: char.notes
+            ? DomHelper.createElement('div', { className: 'small rpg-pre mt-2', text: char.notes })
+            : DomHelper.createElement('div', {
+                className: 'xsmall vtt-muted fst-italic',
+                text: 'Sem anotações adicionais na ficha.'
               })
-            : null
         ]
       })
     );
 
     if (canModify) {
-      // Formulário para adicionar item
       const itemNameIn = this.textInput('', 'Nome do item (ex.: Espada Longa)');
       const itemQtyIn = this.numInput(1, 1, 99999);
       const itemWeightIn = DomHelper.createElement('input', {
@@ -469,29 +604,28 @@ export class CharacterView {
         attrs: { type: 'number', min: '0', max: '99999', step: '0.1', required: 'true' }
       });
       itemWeightIn.value = '1';
-      const itemCatIn = this.textInput('Equipamento', 'Categoria (Arma, Poção...)');
+      const itemCatIn = this.textInput('Equipamento', 'Categoria');
       const itemDescIn = this.textInput('', 'Descrição / bônus');
       itemDescIn.required = false;
 
-      // Busca rápida na API D&D 5e (equipments)
       const apiSearchRow = DomHelper.createElement('div', { className: 'input-group input-group-sm mb-2' });
       const apiQueryIn = DomHelper.createElement('input', {
         className: 'form-control',
-        attrs: { type: 'text', placeholder: 'Buscar equipamento D&D 5e (ex.: longsword)...' }
+        attrs: { type: 'text', placeholder: 'Buscar item D&D 5e (ex.: longsword)...' }
       });
       const apiSearchBtn = DomHelper.createElement('button', {
-        className: 'btn btn-outline-info',
+        className: 'btn btn-vtt-outline',
         attrs: { type: 'button' },
-        text: 'Buscar API'
+        text: 'API 5e'
       });
       apiSearchRow.append(apiQueryIn, apiSearchBtn);
 
-      const apiResultsBox = DomHelper.createElement('div', { className: 'vstack gap-1 mb-3' });
+      const apiResultsBox = DomHelper.createElement('div', { className: 'vstack gap-1 mb-2' });
       const renderEquipResults = (): void => {
         DomHelper.clear(apiResultsBox);
         for (const res of this.equipSearchResults.slice(0, 5)) {
           const btn = DomHelper.createElement('button', {
-            className: 'btn btn-sm btn-outline-secondary text-start',
+            className: 'btn btn-vtt-outline btn-sm text-start xsmall',
             attrs: { type: 'button' },
             text: `${res.name} — ${res.summary}`
           });
@@ -540,9 +674,9 @@ export class CharacterView {
       const addCol = DomHelper.createElement('div', { className: 'col-12' });
       addCol.appendChild(
         DomHelper.createElement('button', {
-          className: 'btn btn-outline-warning btn-sm w-100 fw-semibold',
+          className: 'btn btn-vtt-gold-outline btn-sm w-100',
           attrs: { type: 'submit' },
-          children: [DomHelper.icon('bi-plus-lg', 'me-1'), 'Adicionar ao Inventário']
+          children: [DomHelper.icon('bi-plus-lg', 'me-1'), 'Adicionar Item']
         })
       );
       itemForm.appendChild(addCol);
@@ -559,30 +693,31 @@ export class CharacterView {
         });
       });
 
-      body.append(apiSearchRow, apiResultsBox, itemForm);
+      card.append(apiSearchRow, apiResultsBox, itemForm);
     }
 
     if (items.length === 0) {
-      body.appendChild(
+      card.appendChild(
         DomHelper.createElement('div', {
-          className: 'small text-secondary',
-          text: 'Mochila vazia.'
+          className: 'xsmall vtt-muted',
+          text: 'Nenhum item na mochila.'
         })
       );
     } else {
       const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
       for (const item of items) {
         const itemRow = DomHelper.createElement('div', {
-          className: 'd-flex justify-content-between align-items-center p-2 rpg-subcard',
+          className: 'vtt-subcard p-2 px-3 d-flex justify-content-between align-items-center gap-2',
           children: [
             DomHelper.createElement('div', {
+              className: 'min-w-0',
               children: [
                 DomHelper.createElement('div', {
-                  className: 'fw-semibold small',
+                  className: 'small fw-semibold text-truncate',
                   text: `${item.name} (x${item.quantity})`
                 }),
                 DomHelper.createElement('div', {
-                  className: 'text-secondary small',
+                  className: 'xsmall vtt-muted text-truncate',
                   text: `${item.category} • ${item.weight} lb/un${
                     item.description ? ` • ${item.description}` : ''
                   }`
@@ -593,21 +728,20 @@ export class CharacterView {
         });
 
         if (canModify) {
-          const delItemBtn = DomHelper.createElement('button', {
-            className: 'btn btn-outline-danger btn-sm',
+          const delBtn = DomHelper.createElement('button', {
+            className: 'btn btn-vtt-danger-outline btn-sm flex-shrink-0',
             attrs: { type: 'button', title: 'Remover item' },
             children: [DomHelper.icon('bi-trash')]
           });
-          delItemBtn.addEventListener('click', () => void this.handleDeleteItem(item.id));
-          itemRow.appendChild(delItemBtn);
+          delBtn.addEventListener('click', () => void this.handleDeleteItem(item.id));
+          itemRow.appendChild(delBtn);
         }
 
         list.appendChild(itemRow);
       }
-      body.appendChild(list);
+      card.appendChild(list);
     }
 
-    card.appendChild(body);
     return card;
   }
 
@@ -632,7 +766,7 @@ export class CharacterView {
   private field(label: string, control: HTMLElement, colClass: string): HTMLElement {
     const col = DomHelper.createElement('div', { className: colClass });
     col.append(
-      DomHelper.createElement('label', { className: 'form-label small mb-1', text: label }),
+      DomHelper.createElement('label', { className: 'form-label xsmall vtt-label mb-1', text: label }),
       control
     );
     return col;
@@ -649,6 +783,41 @@ export class CharacterView {
     }
   }
 
+  private async handleQuickHpAdjust(char: CharacterDTO, delta: number): Promise<void> {
+    const nextHp = Math.max(0, Math.min(char.hpMax, char.hpCurrent + delta));
+    if (nextHp === char.hpCurrent) {
+      return;
+    }
+    try {
+      await this.api.updateCharacter(char.id, {
+        campaignId: char.campaignId,
+        playerId: char.playerId,
+        name: char.name,
+        race: char.race,
+        characterClass: char.characterClass,
+        level: char.level,
+        hpCurrent: nextHp,
+        hpMax: char.hpMax,
+        armorClass: char.armorClass,
+        strength: char.strength,
+        dexterity: char.dexterity,
+        constitution: char.constitution,
+        intelligence: char.intelligence,
+        wisdom: char.wisdom,
+        charisma: char.charisma,
+        xp: char.xp,
+        notes: char.notes
+      });
+      if (this.onDataChanged) {
+        await this.onDataChanged();
+      } else if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao ajustar PV.', 'danger');
+    }
+  }
+
   private async handleSaveCharacter(input: CharacterInput): Promise<void> {
     try {
       if (this.editingCharacterId !== null) {
@@ -661,7 +830,10 @@ export class CharacterView {
         this.selectedCharacter = created;
         DomHelper.showToast(`Personagem "${created.name}" criado!`, 'success');
       }
-      if (this.lastState) {
+      this.showForm = false;
+      if (this.onDataChanged) {
+        await this.onDataChanged();
+      } else if (this.lastState) {
         await this.render(this.lastState);
       }
     } catch (error) {
@@ -680,9 +852,12 @@ export class CharacterView {
       }
       if (this.editingCharacterId === char.id) {
         this.editingCharacterId = null;
+        this.showForm = false;
       }
       DomHelper.showToast('Personagem excluído.', 'info');
-      if (this.lastState) {
+      if (this.onDataChanged) {
+        await this.onDataChanged();
+      } else if (this.lastState) {
         await this.render(this.lastState);
       }
     } catch (error) {
