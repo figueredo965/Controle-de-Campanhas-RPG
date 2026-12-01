@@ -66,12 +66,20 @@ export class JournalView {
       return;
     }
 
+    const completedSessions = state.sessions.filter((s) => s.status === 'CONCLUIDA');
+    const scheduledSessions = state.sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate));
+
     const grid = DomHelper.createElement('div', { className: 'row g-4' });
     const mainCol = DomHelper.createElement('div', { className: 'col-12 col-xl-8 vstack gap-3' });
     const sideCol = DomHelper.createElement('div', { className: 'col-12 col-xl-4 vstack gap-3' });
 
     mainCol.appendChild(this.buildControlsBar());
-    mainCol.appendChild(this.buildChronicleTimeline(state.sessions));
+    if (scheduledSessions.length > 0) {
+      mainCol.appendChild(this.buildScheduledNotice(scheduledSessions));
+    }
+    mainCol.appendChild(this.buildChronicleTimeline(completedSessions));
 
     sideCol.appendChild(this.buildLoreSummaryCard(state.activeCampaign));
     if (state.currentUser.role === 'DM') {
@@ -99,7 +107,8 @@ export class JournalView {
       this.searchTerm = searchIn.value;
       const host = this.container.querySelector('#journal-timeline-host');
       if (host && this.lastState) {
-        host.replaceWith(this.buildChronicleTimeline(this.lastState.sessions));
+        const completed = this.lastState.sessions.filter((s) => s.status === 'CONCLUIDA');
+        host.replaceWith(this.buildChronicleTimeline(completed));
       }
     });
 
@@ -120,6 +129,38 @@ export class JournalView {
 
     bar.append(searchIn, sortBtn);
     return bar;
+  }
+
+  private buildScheduledNotice(scheduledSessions: SessionDTO[]): HTMLElement {
+    const now = Date.now();
+    const next =
+      scheduledSessions.find((s) => Date.parse(s.sessionDate) >= now) ?? scheduledSessions[0];
+
+    const notice = DomHelper.createElement('div', {
+      className: 'vtt-subcard p-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2'
+    });
+
+    notice.appendChild(
+      DomHelper.createElement('div', {
+        className: 'xsmall vtt-muted d-flex align-items-center gap-2',
+        children: [
+          DomHelper.icon('bi-calendar-event', 'text-gold'),
+          `${scheduledSessions.length} sessão(ões) futura(s) agendada(s) — próxima: Sessão #${next.sessionNumber} em ${DomHelper.formatDateTime(next.sessionDate)}.`
+        ]
+      })
+    );
+
+    if (this.onNavigate) {
+      const btn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm xsmall py-0 px-2',
+        attrs: { type: 'button' },
+        text: 'Ver Agenda'
+      });
+      btn.addEventListener('click', () => this.onNavigate?.('sessions'));
+      notice.appendChild(btn);
+    }
+
+    return notice;
   }
 
   private buildChronicleTimeline(sessions: SessionDTO[]): HTMLElement {

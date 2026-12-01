@@ -260,6 +260,13 @@ export class OverviewView {
         : '—';
 
     const playerCount = Math.max(camp.playerCount ?? 0, state.linkedPlayers.length);
+    const completedSessions = state.sessions.filter((s) => s.status === 'CONCLUIDA');
+    const scheduledSessions = state.sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate));
+    const now = Date.now();
+    const nextScheduled =
+      scheduledSessions.find((s) => Date.parse(s.sessionDate) >= now) ?? scheduledSessions[0] ?? null;
 
     const row = DomHelper.createElement('div', { className: 'row g-3' });
     const tiles: Array<[string, string, string, string]> = [
@@ -278,9 +285,9 @@ export class OverviewView {
       ],
       [
         'Próxima Sessão',
-        DomHelper.formatDateTime(camp.nextSessionAt),
+        DomHelper.formatDateTime(nextScheduled?.sessionDate ?? camp.nextSessionAt),
         'bi-calendar2-event-fill',
-        `${state.sessions.length} sessão(ões) registrada(s)`
+        `${completedSessions.length} concluída(s) • ${scheduledSessions.length} agendada(s)`
       ]
     ];
 
@@ -471,8 +478,13 @@ export class OverviewView {
     });
     card.appendChild(header);
 
-    const sortedSessions = [...sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
-    const totalXp = sessions.reduce((acc, s) => acc + s.xpDistributed, 0);
+    const completedSessions = sessions
+      .filter((s) => s.status === 'CONCLUIDA')
+      .sort((a, b) => b.sessionNumber - a.sessionNumber);
+    const scheduledSessions = sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate));
+    const totalXp = completedSessions.reduce((acc, s) => acc + s.xpDistributed, 0);
 
     card.appendChild(
       DomHelper.createElement('div', {
@@ -487,7 +499,7 @@ export class OverviewView {
       })
     );
 
-    if (sortedSessions.length === 0 && logs.length === 0) {
+    if (completedSessions.length === 0 && scheduledSessions.length === 0 && logs.length === 0) {
       card.appendChild(
         DomHelper.createElement('p', {
           className: 'small vtt-muted mb-0',
@@ -499,7 +511,41 @@ export class OverviewView {
 
     const feed = DomHelper.createElement('div', { className: 'vstack gap-2' });
 
-    for (const s of sortedSessions.slice(0, 4)) {
+    for (const s of scheduledSessions.slice(0, 2)) {
+      const item = DomHelper.createElement('div', {
+        className: 'vtt-subcard vtt-subcard-hover p-2 px-3',
+        children: [
+          DomHelper.createElement('div', {
+            className: 'd-flex justify-content-between align-items-center gap-2 mb-1',
+            children: [
+              DomHelper.createElement('span', {
+                className: 'small fw-semibold',
+                text: `Sessão #${s.sessionNumber}`
+              }),
+              DomHelper.createElement('span', {
+                className: DomHelper.getStatusBadgeClass(s.status),
+                text: 'AGENDADA'
+              })
+            ]
+          }),
+          DomHelper.createElement('div', {
+            className: 'xsmall vtt-muted mb-1',
+            text: `Prevista para ${DomHelper.formatDateTime(s.sessionDate)}`
+          }),
+          DomHelper.createElement('div', {
+            className: 'xsmall vtt-muted',
+            text: s.summary
+              ? s.summary.length > 150
+                ? `${s.summary.slice(0, 150)}…`
+                : s.summary
+              : 'Sessão futura aguardando realização.'
+          })
+        ]
+      });
+      feed.appendChild(item);
+    }
+
+    for (const s of completedSessions.slice(0, 3)) {
       const item = DomHelper.createElement('div', {
         className: 'vtt-subcard vtt-subcard-hover p-2 px-3',
         children: [

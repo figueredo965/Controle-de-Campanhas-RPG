@@ -9,6 +9,7 @@ import {
   CharacterModel,
   MonsterNpcModel,
   PlayerModel,
+  SessionModel,
   UserModel
 } from '../models/DomainModels';
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
@@ -191,7 +192,28 @@ function testDomainModels(): void {
   });
   assert.strictEqual(goblin.getModifier('dexterity'), 2);
 
-  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, MonsterNpc)');
+  const scheduledSession = new SessionModel({
+    id: 1,
+    campaignId: 10,
+    sessionNumber: 4,
+    status: 'AGENDADA',
+    sessionDate: futureDate,
+    summary: '',
+    xpDistributed: 0,
+    nextSessionDate: null,
+    reminderSent: false,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(scheduledSession.isScheduled(), true);
+
+  const completedSession = new SessionModel({
+    ...scheduledSession.toDTO(),
+    status: 'CONCLUIDA',
+    summary: 'Vitória contra os goblins.'
+  });
+  assert.strictEqual(completedSession.isScheduled(), false);
+
+  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, Session, MonsterNpc)');
 }
 
 function testValidationSecurity(): void {
@@ -232,6 +254,49 @@ function testValidationSecurity(): void {
       }),
     ValidationError
   );
+
+  const futureSession = validator.validateSessionInput({
+    campaignId: 1,
+    sessionNumber: 5,
+    status: 'AGENDADA',
+    sessionDate: '2026-12-20T20:00:00.000Z',
+    summary: '   ',
+    xpDistributed: 0,
+    nextSessionDate: null,
+    applyXpToCharacters: true
+  });
+  assert.strictEqual(futureSession.status, 'AGENDADA');
+  assert.strictEqual(futureSession.summary, '');
+  assert.strictEqual(futureSession.applyXpToCharacters, false);
+
+  assert.throws(
+    () =>
+      validator.validateSessionInput({
+        campaignId: 1,
+        sessionNumber: 5,
+        status: 'CONCLUIDA',
+        sessionDate: '2026-12-20T20:00:00.000Z',
+        summary: '   ',
+        xpDistributed: 300,
+        nextSessionDate: null,
+        applyXpToCharacters: true
+      }),
+    ValidationError
+  );
+
+  const validCompletedSession = validator.validateSessionInput({
+    campaignId: 1,
+    sessionNumber: 5,
+    status: 'CONCLUIDA',
+    sessionDate: '2026-12-20T20:00:00.000Z',
+    summary: '  Derrotaram o dragão jovem.  ',
+    xpDistributed: 500,
+    nextSessionDate: null,
+    applyXpToCharacters: true
+  });
+  assert.strictEqual(validCompletedSession.status, 'CONCLUIDA');
+  assert.strictEqual(validCompletedSession.summary, 'Derrotaram o dragão jovem.');
+  assert.strictEqual(validCompletedSession.applyXpToCharacters, true);
 
   console.log('[TEST OK] Validação e sanitização estrita de entradas (RNF04)');
 }
@@ -331,7 +396,22 @@ async function testDatabaseConnectivity(): Promise<void> {
     for (const expected of schemaManager.getExpectedTableNames()) {
       assert(tables.includes(expected), `Tabela ausente no MySQL: ${expected}`);
     }
-    console.log('[TEST OK] Conexão MySQL remoto e integridade das 9 tabelas relacionais');
+
+    const statusColRows = await db.query<RowDataPacket>(
+      "SHOW COLUMNS FROM sessions LIKE 'status'"
+    );
+    assert.strictEqual(
+      statusColRows.length,
+      1,
+      'Coluna status ausente na tabela sessions no MySQL.'
+    );
+    const statusColType = String(statusColRows[0].Type ?? '').toUpperCase();
+    assert(
+      statusColType.includes('AGENDADA') && statusColType.includes('CONCLUIDA'),
+      `Tipo inesperado para sessions.status: ${statusColType}`
+    );
+
+    console.log('[TEST OK] Conexão MySQL remoto, 9 tabelas relacionais e coluna sessions.status');
   } finally {
     await db.close();
   }

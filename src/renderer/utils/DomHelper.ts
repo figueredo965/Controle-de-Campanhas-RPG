@@ -428,6 +428,7 @@ export class DomHelper {
       case 'SENT':
         return 'vtt-badge vtt-badge-success';
       case 'PLANEJAMENTO':
+      case 'AGENDADA':
       case 'LINK_GENERATED':
         return 'vtt-badge vtt-badge-info';
       case 'PAUSADA':

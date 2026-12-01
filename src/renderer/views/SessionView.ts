@@ -2,6 +2,7 @@ import type {
   NotificationLogDTO,
   SessionDTO,
   SessionInput,
+  SessionStatus,
   UserDTO,
   WhatsAppSendResult
 } from '../../shared/types';
@@ -16,8 +17,8 @@ export interface SessionViewState {
 }
 
 /**
- * View de Sessões: agendamento/calendário da mesa, histórico cronológico,
- * distribuição de XP e lembretes via WhatsApp (RF05, RF06 e RF10).
+ * View de Sessões: agendamento/calendário da mesa (sessões futuras),
+ * histórico cronológico (sessões concluídas), distribuição de XP e lembretes via WhatsApp.
  */
 export class SessionView {
   private readonly container = DomHelper.byId<HTMLDivElement>('view-sessions');
@@ -29,6 +30,8 @@ export class SessionView {
   private lastDispatchResults: WhatsAppSendResult[] = [];
   private editingSessionId: number | null = null;
   private showSessionForm = false;
+  private formStatus: SessionStatus = 'CONCLUIDA';
+  private completingScheduled = false;
   private lastState: SessionViewState | null = null;
 
   constructor(api: ApiClient, onSessionsUpdated: () => Promise<void>) {
@@ -44,31 +47,63 @@ export class SessionView {
     const actions: HTMLElement[] = [];
 
     if (isDm && state.activeCampaignId) {
-      const toggleBtn = DomHelper.createElement('button', {
-        className: 'btn btn-vtt-gold btn-sm',
+      const isScheduleCreateOpen =
+        this.showSessionForm && this.editingSessionId === null && this.formStatus === 'AGENDADA';
+      const isCompleteCreateOpen =
+        this.showSessionForm && this.editingSessionId === null && this.formStatus === 'CONCLUIDA';
+
+      const scheduleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm',
         attrs: { type: 'button' },
         children: [
-          DomHelper.icon(this.showSessionForm ? 'bi-x-lg' : 'bi-plus-lg', 'me-1'),
-          this.showSessionForm ? 'Fechar Formulário' : 'Registrar Sessão'
+          DomHelper.icon(isScheduleCreateOpen ? 'bi-x-lg' : 'bi-calendar-plus', 'me-1'),
+          isScheduleCreateOpen ? 'Fechar Agendamento' : 'Agendar Sessão Futura'
         ]
       });
-      toggleBtn.addEventListener('click', () => {
-        this.showSessionForm = !this.showSessionForm;
-        if (!this.showSessionForm) {
+      scheduleBtn.addEventListener('click', () => {
+        if (isScheduleCreateOpen) {
+          this.showSessionForm = false;
+        } else {
           this.editingSessionId = null;
+          this.completingScheduled = false;
+          this.formStatus = 'AGENDADA';
+          this.showSessionForm = true;
         }
         if (this.lastState) {
           void this.render(this.lastState);
         }
       });
-      actions.push(toggleBtn);
+
+      const registerBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [
+          DomHelper.icon(isCompleteCreateOpen ? 'bi-x-lg' : 'bi-plus-lg', 'me-1'),
+          isCompleteCreateOpen ? 'Fechar Registro' : 'Registrar Sessão Realizada'
+        ]
+      });
+      registerBtn.addEventListener('click', () => {
+        if (isCompleteCreateOpen) {
+          this.showSessionForm = false;
+        } else {
+          this.editingSessionId = null;
+          this.completingScheduled = false;
+          this.formStatus = 'CONCLUIDA';
+          this.showSessionForm = true;
+        }
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+
+      actions.push(scheduleBtn, registerBtn);
     }
 
     this.container.appendChild(
       DomHelper.createSectionHeader(
         'Sessões & Agenda da Mesa',
         state.activeCampaignId
-          ? `Mesa ativa: ${state.activeCampaignName} • Calendário, histórico, XP e lembretes.`
+          ? `Mesa ativa: ${state.activeCampaignName} • Agendamentos futuros, histórico concluído, XP e lembretes.`
           : 'Selecione uma campanha na barra lateral para acompanhar as sessões.',
         'bi-calendar2-week-fill',
         actions
@@ -101,7 +136,12 @@ export class SessionView {
       return;
     }
 
-    this.container.appendChild(this.buildScheduleSummaryRow(state));
+    const scheduledSessions = this.getScheduledSessions();
+    const completedSessions = this.getCompletedSessions();
+
+    this.container.appendChild(
+      this.buildScheduleSummaryRow(state, scheduledSessions, completedSessions)
+    );
 
     if (isDm && (this.showSessionForm || this.editingSessionId !== null)) {
       this.container.appendChild(this.buildSessionFormCard(state));
@@ -111,7 +151,12 @@ export class SessionView {
     const leftCol = DomHelper.createElement('div', { className: 'col-12 col-xl-7 vstack gap-4' });
     const rightCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-4' });
 
-    leftCol.appendChild(this.buildSessionHistoryCard(isDm, state.activeCampaignId));
+    leftCol.appendChild(
+      this.buildScheduledSessionsCard(scheduledSessions, isDm, state.activeCampaignId)
+    );
+    leftCol.appendChild(
+      this.buildSessionHistoryCard(completedSessions, isDm, state.activeCampaignId)
+    );
 
     if (isDm) {
       rightCol.appendChild(this.buildWhatsAppDispatchCard(state.activeCampaignId));
@@ -122,11 +167,33 @@ export class SessionView {
     this.container.appendChild(row);
   }
 
-  private buildScheduleSummaryRow(state: SessionViewState): HTMLElement {
-    const sorted = [...this.sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
-    const latestSession = sorted[0] ?? null;
-    const totalXp = this.sessions.reduce((sum, s) => sum + s.xpDistributed, 0);
-    const nextDate = state.activeCampaignNextSession ?? latestSession?.nextSessionDate ?? null;
+  private getScheduledSessions(): SessionDTO[] {
+    return this.sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate) || a.sessionNumber - b.sessionNumber);
+  }
+
+  private getCompletedSessions(): SessionDTO[] {
+    return this.sessions
+      .filter((s) => s.status === 'CONCLUIDA')
+      .sort((a, b) => b.sessionNumber - a.sessionNumber);
+  }
+
+  private buildScheduleSummaryRow(
+    state: SessionViewState,
+    scheduledSessions: SessionDTO[],
+    completedSessions: SessionDTO[]
+  ): HTMLElement {
+    const now = Date.now();
+    const nextScheduled =
+      scheduledSessions.find((s) => Date.parse(s.sessionDate) >= now) ?? scheduledSessions[0] ?? null;
+    const latestCompleted = completedSessions[0] ?? null;
+    const totalXp = completedSessions.reduce((sum, s) => sum + s.xpDistributed, 0);
+    const nextDate =
+      nextScheduled?.sessionDate ??
+      state.activeCampaignNextSession ??
+      latestCompleted?.nextSessionDate ??
+      null;
 
     const row = DomHelper.createElement('div', { className: 'row g-3 mb-4' });
     const tiles: Array<[string, string, string, string]> = [
@@ -134,19 +201,25 @@ export class SessionView {
         'Próxima Sessão',
         DomHelper.formatDateTime(nextDate),
         'bi-calendar-check-fill',
-        nextDate ? 'Agendamento ativo' : 'Defina ao registrar sessão ou em Configurações'
+        nextScheduled
+          ? `Sessão #${nextScheduled.sessionNumber} agendada (${scheduledSessions.length} no total)`
+          : nextDate
+            ? 'Agendamento definido na campanha'
+            : 'Use "Agendar Sessão Futura" para marcar'
       ],
       [
-        'Sessões Concluídas',
-        String(this.sessions.length),
+        'Sessões Realizadas',
+        String(completedSessions.length),
         'bi-journal-check',
-        latestSession ? `Última: Sessão #${latestSession.sessionNumber}` : 'Nenhuma ainda'
+        `${scheduledSessions.length} agendada(s)${
+          latestCompleted ? ` • Última: #${latestCompleted.sessionNumber}` : ''
+        }`
       ],
       [
         'XP Distribuído',
         `${totalXp.toLocaleString('pt-BR')} XP`,
         'bi-award-fill',
-        'Total acumulado na campanha'
+        'Acumulado das sessões concluídas'
       ]
     ];
 
@@ -165,24 +238,46 @@ export class SessionView {
         ? this.sessions.find((s) => s.id === this.editingSessionId) ?? null
         : null;
 
+    const initialStatus: SessionStatus = this.completingScheduled
+      ? 'CONCLUIDA'
+      : editing?.status ?? this.formStatus;
+
     const nextNumber =
       editing?.sessionNumber ??
       (this.sessions.length > 0 ? Math.max(...this.sessions.map((s) => s.sessionNumber)) + 1 : 1);
 
     const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 mb-4' });
+    const formTitle = DomHelper.createElement('h3', {
+      className: 'h6 vtt-title text-gold mb-0',
+      text: this.completingScheduled && editing
+        ? `Concluir Sessão #${editing.sessionNumber}`
+        : editing
+          ? `Editar Sessão #${editing.sessionNumber}`
+          : initialStatus === 'AGENDADA'
+            ? 'Agendar Sessão Futura'
+            : 'Registrar Sessão Realizada'
+    });
+
     card.appendChild(
       DomHelper.createElement('div', {
         className: 'vtt-card-header',
-        children: [
-          DomHelper.createElement('h3', {
-            className: 'h6 vtt-title text-gold mb-0',
-            text: editing ? `Editar Sessão #${editing.sessionNumber}` : 'Registrar Nova Sessão'
-          })
-        ]
+        children: [formTitle]
       })
     );
 
     const form = DomHelper.createElement('form', { className: 'row g-3' });
+
+    const statusSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    for (const [val, label] of [
+      ['AGENDADA', 'Agendada (Sessão Futura)'],
+      ['CONCLUIDA', 'Concluída (Sessão Realizada)']
+    ] as const) {
+      const opt = DomHelper.createElement('option', { text: label, attrs: { value: val } });
+      if (val === initialStatus) {
+        opt.selected = true;
+      }
+      statusSelect.appendChild(opt);
+    }
 
     const numIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
@@ -194,15 +289,20 @@ export class SessionView {
       className: 'form-control form-control-sm',
       attrs: { type: 'datetime-local', required: 'true' }
     });
+    const defaultScheduledIso = new Date(Date.now() + 86_400_000).toISOString();
     dateIn.value = editing
       ? DomHelper.toDateTimeLocalValue(editing.sessionDate)
-      : DomHelper.toDateTimeLocalValue(new Date().toISOString());
+      : DomHelper.toDateTimeLocalValue(
+          initialStatus === 'AGENDADA' ? defaultScheduledIso : new Date().toISOString()
+        );
 
     const xpIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
       attrs: { type: 'number', min: '0', max: '1000000', required: 'true' }
     });
-    xpIn.value = String(editing?.xpDistributed ?? 300);
+    xpIn.value = String(
+      editing ? editing.xpDistributed : initialStatus === 'AGENDADA' ? 0 : 300
+    );
 
     const nextDateIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
@@ -214,9 +314,7 @@ export class SessionView {
       className: 'form-control form-control-sm',
       attrs: {
         rows: '3',
-        required: 'true',
-        maxlength: '5000',
-        placeholder: 'Resumo dos acontecimentos, combates, tesouros e ganchos...'
+        maxlength: '5000'
       }
     });
     summaryIn.value = editing?.summary ?? '';
@@ -225,41 +323,79 @@ export class SessionView {
       className: 'form-check-input',
       attrs: { type: 'checkbox', id: 'apply-xp-check' }
     });
-    applyXpCheck.checked = !editing;
+    const canApplyXpOnSave = !editing || editing.status === 'AGENDADA';
+    applyXpCheck.checked = canApplyXpOnSave && initialStatus === 'CONCLUIDA';
+
+    const summaryCol = this.field('Resumo dos Acontecimentos', summaryIn, 'col-12');
+    const summaryLabel = summaryCol.querySelector('label');
+
+    const applyXpCol = DomHelper.createElement('div', { className: 'col-12' });
+    const checkWrap = DomHelper.createElement('div', {
+      className: 'form-check small',
+      children: [
+        applyXpCheck,
+        DomHelper.createElement('label', {
+          className: 'form-check-label',
+          attrs: { for: 'apply-xp-check' },
+          text: 'Somar este XP automaticamente em todos os personagens da campanha ao concluir'
+        })
+      ]
+    });
+    applyXpCol.appendChild(checkWrap);
+
+    const submitBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm',
+      attrs: { type: 'submit' },
+      text: 'Salvar Sessão'
+    });
+
+    const syncModeUi = (status: SessionStatus): void => {
+      const isScheduled = status === 'AGENDADA';
+      summaryIn.required = !isScheduled;
+      if (summaryLabel) {
+        summaryLabel.textContent = isScheduled
+          ? 'Pauta / Notas da Sessão Futura (Opcional)'
+          : 'Resumo dos Acontecimentos';
+      }
+      summaryIn.placeholder = isScheduled
+        ? 'Opcional: pauta, gancho inicial ou lembretes para a sessão agendada...'
+        : 'Resumo dos acontecimentos, combates, tesouros e ganchos...';
+
+      const showXpCheckbox = !isScheduled && canApplyXpOnSave;
+      applyXpCol.classList.toggle('d-none', !showXpCheckbox);
+      if (isScheduled) {
+        applyXpCheck.checked = false;
+      }
+
+      if (this.completingScheduled && editing && !isScheduled) {
+        submitBtn.textContent = 'Concluir Sessão e Salvar';
+      } else if (editing) {
+        submitBtn.textContent = 'Salvar Alterações';
+      } else {
+        submitBtn.textContent = isScheduled ? 'Agendar Sessão' : 'Registrar Sessão';
+      }
+    };
+
+    syncModeUi(initialStatus);
+    statusSelect.addEventListener('change', () => {
+      syncModeUi(statusSelect.value as SessionStatus);
+    });
 
     form.append(
+      this.field('Status da Sessão', statusSelect, 'col-12 col-md-4'),
       this.field('Nº Sessão', numIn, 'col-4 col-md-2'),
-      this.field('Data da Sessão', dateIn, 'col-8 col-md-4'),
-      this.field('XP Distribuído', xpIn, 'col-12 col-md-2'),
-      this.field('Próxima Sessão (Agendamento)', nextDateIn, 'col-12 col-md-4'),
-      this.field('Resumo dos Acontecimentos', summaryIn, 'col-12')
+      this.field('Data da Sessão', dateIn, 'col-8 col-md-6'),
+      this.field('XP Distribuído', xpIn, 'col-12 col-md-4'),
+      this.field('Próxima Sessão (Opcional)', nextDateIn, 'col-12 col-md-8'),
+      summaryCol
     );
 
-    if (!editing) {
-      const checkCol = DomHelper.createElement('div', { className: 'col-12' });
-      const checkWrap = DomHelper.createElement('div', {
-        className: 'form-check small',
-        children: [
-          applyXpCheck,
-          DomHelper.createElement('label', {
-            className: 'form-check-label',
-            attrs: { for: 'apply-xp-check' },
-            text: 'Somar este XP automaticamente em todos os personagens da campanha'
-          })
-        ]
-      });
-      checkCol.appendChild(checkWrap);
-      form.appendChild(checkCol);
+    if (canApplyXpOnSave) {
+      form.appendChild(applyXpCol);
     }
 
     const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2' });
-    btns.appendChild(
-      DomHelper.createElement('button', {
-        className: 'btn btn-vtt-gold btn-sm',
-        attrs: { type: 'submit' },
-        text: editing ? 'Salvar Sessão' : 'Registrar Sessão'
-      })
-    );
+    btns.appendChild(submitBtn);
 
     const cancel = DomHelper.createElement('button', {
       className: 'btn btn-vtt-outline btn-sm',
@@ -268,6 +404,7 @@ export class SessionView {
     });
     cancel.addEventListener('click', () => {
       this.editingSessionId = null;
+      this.completingScheduled = false;
       this.showSessionForm = false;
       if (this.lastState) {
         void this.render(this.lastState);
@@ -281,14 +418,17 @@ export class SessionView {
       if (!state.activeCampaignId) {
         return;
       }
+      const selectedStatus = statusSelect.value as SessionStatus;
       const input: SessionInput = {
         campaignId: state.activeCampaignId,
         sessionNumber: Number(numIn.value),
+        status: selectedStatus,
         sessionDate: new Date(dateIn.value).toISOString(),
         summary: summaryIn.value,
         xpDistributed: Number(xpIn.value),
         nextSessionDate: nextDateIn.value ? new Date(nextDateIn.value).toISOString() : null,
-        applyXpToCharacters: !editing && applyXpCheck.checked
+        applyXpToCharacters:
+          selectedStatus === 'CONCLUIDA' && canApplyXpOnSave && applyXpCheck.checked
       };
       void this.handleSaveSession(input);
     });
@@ -297,7 +437,11 @@ export class SessionView {
     return card;
   }
 
-  private buildSessionHistoryCard(isDm: boolean, campaignId: number): HTMLElement {
+  private buildScheduledSessionsCard(
+    scheduledSessions: SessionDTO[],
+    isDm: boolean,
+    campaignId: number
+  ): HTMLElement {
     const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
 
     card.appendChild(
@@ -306,33 +450,180 @@ export class SessionView {
         children: [
           DomHelper.createElement('h3', {
             className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
-            children: [DomHelper.icon('bi-clock-history'), 'Histórico de Sessões']
+            children: [DomHelper.icon('bi-calendar-event-fill'), 'Sessões Agendadas (Futuras)']
           }),
           DomHelper.createElement('span', {
-            className: 'vtt-badge vtt-badge-neutral',
-            text: `${this.sessions.length} registro(s)`
+            className: 'vtt-badge vtt-badge-info',
+            text: `${scheduledSessions.length} agendada(s)`
           })
         ]
       })
     );
 
-    if (this.sessions.length === 0) {
+    if (scheduledSessions.length === 0) {
       card.appendChild(
         DomHelper.createEmptyState(
-          'bi-journal-plus',
-          'Nenhuma sessão registrada ainda',
+          'bi-calendar2',
+          'Nenhuma sessão futura agendada',
           isDm
-            ? 'Clique em "Registrar Sessão" acima para documentar a primeira partida e distribuir XP.'
-            : 'O Mestre ainda não registrou sessões para esta campanha.'
+            ? 'Use "Agendar Sessão Futura" acima para marcar próximas partidas sem precisar preencher resumo ou XP antecipado.'
+            : 'O Mestre ainda não agendou uma próxima sessão futura.'
         )
       );
       return card;
     }
 
-    const sorted = [...this.sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
+    const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
+    for (const session of scheduledSessions) {
+      const item = DomHelper.createElement('article', { className: 'vtt-subcard p-3' });
+
+      const top = DomHelper.createElement('div', {
+        className: 'd-flex flex-wrap justify-content-between align-items-start gap-2 mb-2',
+        children: [
+          DomHelper.createElement('div', {
+            children: [
+              DomHelper.createElement('div', {
+                className: 'fw-bold text-gold',
+                text: `Sessão #${session.sessionNumber}`
+              }),
+              DomHelper.createElement('div', {
+                className: 'xsmall vtt-muted',
+                text: `Agendada para ${DomHelper.formatDateTime(session.sessionDate)}`
+              })
+            ]
+          }),
+          DomHelper.createElement('div', {
+            className: 'd-flex flex-wrap gap-1',
+            children: [
+              DomHelper.createElement('span', {
+                className: DomHelper.getStatusBadgeClass(session.status),
+                text: session.status
+              }),
+              session.xpDistributed > 0
+                ? DomHelper.createElement('span', {
+                    className: 'vtt-badge vtt-badge-neutral',
+                    text: `XP previsto: ${session.xpDistributed}`
+                  })
+                : null,
+              session.reminderSent
+                ? DomHelper.createElement('span', {
+                    className: 'vtt-badge vtt-badge-success',
+                    text: 'Lembrete enviado'
+                  })
+                : null
+            ]
+          })
+        ]
+      });
+
+      const pauta = DomHelper.createElement('p', {
+        className: `small rpg-pre mb-2 ${session.summary ? '' : 'vtt-muted'}`,
+        text: session.summary || 'Sem pauta ou observações definidas para esta sessão futura.'
+      });
+
+      item.append(top, pauta);
+
+      if (isDm) {
+        const acts = DomHelper.createElement('div', {
+          className: 'd-flex flex-wrap gap-2 mt-2 pt-2 border-top border-secondary-subtle'
+        });
+
+        const completeBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-gold btn-sm',
+          attrs: { type: 'button', title: 'Concluir sessão, registrar resumo e distribuir XP' },
+          children: [DomHelper.icon('bi-check2-circle', 'me-1'), 'Concluir Sessão']
+        });
+        completeBtn.addEventListener('click', () => {
+          this.editingSessionId = session.id;
+          this.formStatus = 'CONCLUIDA';
+          this.completingScheduled = true;
+          this.showSessionForm = true;
+          if (this.lastState) {
+            void this.render(this.lastState);
+          }
+        });
+
+        const remindBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-gold-outline btn-sm',
+          attrs: { type: 'button' },
+          children: [DomHelper.icon('bi-whatsapp', 'me-1'), 'Notificar Jogadores']
+        });
+        remindBtn.addEventListener('click', () =>
+          void this.handleSendReminder(campaignId, session.id)
+        );
+
+        const editBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-outline btn-sm',
+          attrs: { type: 'button', title: 'Editar agendamento' },
+          children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
+        });
+        editBtn.addEventListener('click', () => {
+          this.editingSessionId = session.id;
+          this.formStatus = 'AGENDADA';
+          this.completingScheduled = false;
+          this.showSessionForm = true;
+          if (this.lastState) {
+            void this.render(this.lastState);
+          }
+        });
+
+        const delBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-danger-outline btn-sm',
+          attrs: { type: 'button', title: 'Excluir agendamento' },
+          children: [DomHelper.icon('bi-trash')]
+        });
+        delBtn.addEventListener('click', () => void this.handleDeleteSession(session));
+
+        acts.append(completeBtn, remindBtn, editBtn, delBtn);
+        item.appendChild(acts);
+      }
+
+      list.appendChild(item);
+    }
+
+    card.appendChild(list);
+    return card;
+  }
+
+  private buildSessionHistoryCard(
+    completedSessions: SessionDTO[],
+    isDm: boolean,
+    campaignId: number
+  ): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-clock-history'), 'Histórico de Sessões Realizadas']
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: `${completedSessions.length} registro(s)`
+          })
+        ]
+      })
+    );
+
+    if (completedSessions.length === 0) {
+      card.appendChild(
+        DomHelper.createEmptyState(
+          'bi-journal-plus',
+          'Nenhuma sessão realizada ainda',
+          isDm
+            ? 'Clique em "Registrar Sessão Realizada" ou conclua uma sessão agendada para documentar a partida e distribuir XP.'
+            : 'O Mestre ainda não registrou sessões concluídas para esta campanha.'
+        )
+      );
+      return card;
+    }
+
     const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
 
-    for (const session of sorted) {
+    for (const session of completedSessions) {
       const item = DomHelper.createElement('article', { className: 'vtt-subcard p-3' });
 
       const top = DomHelper.createElement('div', {
@@ -400,6 +691,8 @@ export class SessionView {
         });
         editBtn.addEventListener('click', () => {
           this.editingSessionId = session.id;
+          this.formStatus = session.status;
+          this.completingScheduled = false;
           this.showSessionForm = true;
           if (this.lastState) {
             void this.render(this.lastState);
@@ -573,14 +866,26 @@ export class SessionView {
 
   private async handleSaveSession(input: SessionInput): Promise<void> {
     try {
+      const wasCompleting = this.completingScheduled;
       if (this.editingSessionId !== null) {
         await this.api.updateSession(this.editingSessionId, input);
         this.editingSessionId = null;
-        DomHelper.showToast('Sessão atualizada!', 'success');
+        DomHelper.showToast(
+          wasCompleting && input.status === 'CONCLUIDA'
+            ? 'Sessão concluída e registrada no histórico!'
+            : 'Sessão atualizada!',
+          'success'
+        );
       } else {
         await this.api.createSession(input);
-        DomHelper.showToast('Sessão registrada com sucesso!', 'success');
+        DomHelper.showToast(
+          input.status === 'AGENDADA'
+            ? 'Sessão futura agendada com sucesso!'
+            : 'Sessão realizada registrada com sucesso!',
+          'success'
+        );
       }
+      this.completingScheduled = false;
       this.showSessionForm = false;
       await this.onSessionsUpdated();
     } catch (error) {
@@ -596,6 +901,7 @@ export class SessionView {
       await this.api.deleteSession(session.id);
       if (this.editingSessionId === session.id) {
         this.editingSessionId = null;
+        this.completingScheduled = false;
         this.showSessionForm = false;
       }
       DomHelper.showToast('Sessão excluída.', 'info');

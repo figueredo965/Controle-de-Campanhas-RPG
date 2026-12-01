@@ -115,24 +115,19 @@
 - `src/services/ValidationService.ts` — Validação de `status`: permite resumo/pauta opcional quando `status = 'AGENDADA'` e exige resumo quando `status = 'CONCLUIDA'`.
 - `src/main/IpcController.ts` — Distribuição de XP restrita a sessões `CONCLUIDA` (inclusive na transição `AGENDADA` → `CONCLUIDA`), sincronização automática de `campaigns.next_session_at` com sessões agendadas e uso da data da sessão agendada nos lembretes WhatsApp.
 
-### 🗺️ Parte 2 — Fluxo Rápido para Cadastrar Mais Campanhas (Pendente de Autorização)
+### ✅ Parte 2 — Fluxo Rápido para Cadastrar Mais Campanhas (Concluída)
+- `src/renderer/index.html` — Botão `+ Nova Campanha` (`#sidebar-new-campaign-btn`) no cabeçalho da barra lateral (visível apenas para `DM`).
+- `src/renderer/app.ts` — Conexão de `#sidebar-new-campaign-btn` e atalho da Visão Geral para abrir `SettingsView` já no formulário de criação (`openNewCampaignForm()`), respeitando visibilidade `DM` vs `PLAYER`.
+- `src/renderer/views/OverviewView.ts` — Botão `Nova Campanha` no banner da Visão Geral para `DM` mesmo quando já existem campanhas cadastradas e callback `onNewCampaign`.
+- `src/renderer/views/SettingsView.ts` — Método público `openNewCampaignForm()` para abertura limpa do formulário de criação sem conflito com modo de edição.
 
-| Ação | Arquivo | O que deve ser feito |
-|---|---|---|
-| **Modificar** | `src/renderer/index.html` | Adicionar botão `+ Nova Campanha` (`#sidebar-new-campaign-btn`) no cabeçalho da barra lateral (visível apenas para `DM`). |
-| **Modificar** | `src/renderer/app.ts` | Conectar `#sidebar-new-campaign-btn` e o atalho da Visão Geral para abrir `SettingsView` já no formulário de criação (`openNewCampaignForm()`), respeitando visibilidade `DM` vs `PLAYER`. |
-| **Modificar** | `src/renderer/views/OverviewView.ts` | Exibir botão `+ Nova Campanha` no banner da Visão Geral para `DM` mesmo quando já existem campanhas cadastradas. |
-| **Modificar** | `src/renderer/views/SettingsView.ts` | Adicionar método `openNewCampaignForm()` e garantir abertura limpa do formulário para cadastrar múltiplas campanhas sem conflito com modo de edição. |
-
-### 🗺️ Parte 3 — Interface de Sessões Futuras, Diário, Painel Rápido e Testes (Pendente de Autorização)
-
-| Ação | Arquivo | O que deve ser feito |
-|---|---|---|
-| **Modificar** | `src/renderer/views/SessionView.ts` | Separar **Sessões Agendadas (Futuras)** e **Histórico de Sessões Realizadas**, adicionar botões **Agendar Sessão Futura** (`AGENDADA`) e **Registrar Sessão Realizada** (`CONCLUIDA`), além do botão **Concluir Sessão** nos agendamentos (preenchendo resumo e aplicando XP). |
-| **Modificar** | `src/renderer/views/JournalView.ts` | Manter a crônica focada nas sessões `CONCLUIDA` e exibir aviso discreto quando houver sessões `AGENDADA` futuras. |
-| **Modificar** | `src/renderer/components/QuickInfoPanel.ts` | Destacar a próxima sessão `AGENDADA` em **Próxima Sessão** e a última sessão `CONCLUIDA` em **Últimos Acontecimentos**. |
-| **Modificar** | `src/renderer/views/OverviewView.ts` | Contabilizar sessões concluídas vs agendadas nas métricas e atividades recentes. |
-| **Modificar** | `src/tests/runAllTests.ts` | Adicionar testes unitários para validação de sessão `AGENDADA` (resumo opcional) e `CONCLUIDA` (resumo obrigatório) e validar a coluna `status` na tabela `sessions`. |
+### ✅ Parte 3 — Interface de Sessões Futuras, Diário, Painel Rápido e Testes (Concluída)
+- `src/renderer/views/SessionView.ts` — Separação entre **Sessões Agendadas (Futuras)** (`AGENDADA`) e **Histórico de Sessões Realizadas** (`CONCLUIDA`), botões **Agendar Sessão Futura** e **Registrar Sessão Realizada**, formulário adaptável por status e ação **Concluir Sessão** nos agendamentos (preenchendo resumo e aplicando XP).
+- `src/renderer/views/JournalView.ts` — Crônica focada nas sessões `CONCLUIDA` com aviso discreto quando houver sessões `AGENDADA` futuras.
+- `src/renderer/components/QuickInfoPanel.ts` — Destaque da próxima sessão `AGENDADA` em **Próxima Sessão** e última sessão `CONCLUIDA` em **Últimos Acontecimentos**.
+- `src/renderer/views/OverviewView.ts` — Contabilização de sessões concluídas vs agendadas nas métricas e em **Atividades Recentes**.
+- `src/renderer/utils/DomHelper.ts` — Badge visual para status `AGENDADA` em `getStatusBadgeClass`.
+- `src/tests/runAllTests.ts` — Testes unitários para `SessionModel` e validação de sessão `AGENDADA` vs `CONCLUIDA`, além da verificação da coluna `status` na tabela `sessions` do MySQL.
 
 ### Critérios de Aceitação das Partes 2 e 3
 1. Usuário `DM` consegue criar quantas campanhas desejar a partir da barra lateral, da Visão Geral ou de Configurações.

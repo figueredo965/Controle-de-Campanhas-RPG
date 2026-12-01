@@ -79,9 +79,15 @@ export class QuickInfoPanel {
       return section;
     }
 
-    const nextAt = camp.nextSessionAt
-      ? DomHelper.formatDateTime(camp.nextSessionAt)
-      : 'Data a definir';
+    const scheduledSessions = state.sessions
+      .filter((s) => s.status === 'AGENDADA')
+      .sort((a, b) => Date.parse(a.sessionDate) - Date.parse(b.sessionDate));
+    const now = Date.now();
+    const nextScheduled =
+      scheduledSessions.find((s) => Date.parse(s.sessionDate) >= now) ?? scheduledSessions[0] ?? null;
+
+    const targetDate = nextScheduled?.sessionDate ?? camp.nextSessionAt;
+    const nextAt = targetDate ? DomHelper.formatDateTime(targetDate) : 'Data a definir';
 
     section.appendChild(
       DomHelper.createElement('div', {
@@ -89,6 +95,15 @@ export class QuickInfoPanel {
         text: nextAt
       })
     );
+
+    if (nextScheduled) {
+      section.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted mb-1',
+          text: `Sessão #${nextScheduled.sessionNumber} • ${scheduledSessions.length} agendada(s)`
+        })
+      );
+    }
 
     const openBtn = DomHelper.createElement('button', {
       className: 'btn btn-vtt-outline btn-sm w-100 mt-1 py-1 xsmall',
@@ -177,7 +192,9 @@ export class QuickInfoPanel {
       })
     );
 
-    const sortedSessions = [...state.sessions].sort((a, b) => b.sessionNumber - a.sessionNumber);
+    const sortedSessions = state.sessions
+      .filter((s) => s.status === 'CONCLUIDA')
+      .sort((a, b) => b.sessionNumber - a.sessionNumber);
     const latestSession = sortedSessions[0];
     const latestLog = state.logs[0];
 
