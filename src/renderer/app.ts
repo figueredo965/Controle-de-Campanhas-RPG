@@ -67,6 +67,7 @@ class AppController {
   private readonly sidebarCampaignTitle = DomHelper.byId<HTMLElement>('sidebar-campaign-title');
   private readonly sidebarCampaignMeta = DomHelper.byId<HTMLElement>('sidebar-campaign-meta');
   private readonly campaignSelect = DomHelper.byId<HTMLSelectElement>('global-campaign-select');
+  private readonly sidebarNewCampaignBtn = DomHelper.byId<HTMLButtonElement>('sidebar-new-campaign-btn');
   private readonly userNameLabel = DomHelper.byId<HTMLElement>('current-user-name');
   private readonly userRoleBadge = DomHelper.byId<HTMLElement>('current-user-role');
   private readonly logoutBtn = DomHelper.byId<HTMLButtonElement>('logout-btn');
@@ -127,6 +128,7 @@ class AppController {
     this.quickInfoPanel = new QuickInfoPanel(navigate);
     this.overviewView = new OverviewView(this.api, {
       onNavigate: navigate,
+      onNewCampaign: () => this.openNewCampaignCreator(),
       onOpenCharacterInventory: openCharacterInventory
     });
     this.playersView = new PlayersView(this.api, refreshAll, navigate);
@@ -208,6 +210,8 @@ class AppController {
       })();
     });
 
+    this.sidebarNewCampaignBtn.addEventListener('click', () => this.openNewCampaignCreator());
+
     const navButtons = this.navContainer.querySelectorAll<HTMLButtonElement>('button[data-view]');
     navButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -230,6 +234,18 @@ class AppController {
     });
   }
 
+  private openNewCampaignCreator(): void {
+    if (this.currentUser?.role !== 'DM') {
+      return;
+    }
+    if (window.innerWidth <= 991) {
+      this.leftCollapsed = true;
+      this.applyPanelStates();
+    }
+    this.settingsView.openNewCampaignForm();
+    void this.switchView('settings');
+  }
+
   private showAuthShell(): void {
     this.currentUser = null;
     this.campaigns = [];
@@ -239,6 +255,7 @@ class AppController {
     this.campaignCharacters = [];
     this.campaignSessions = [];
     this.campaignLogs = [];
+    this.sidebarNewCampaignBtn.classList.add('d-none');
     this.appShell.classList.add('d-none');
     this.authShell.classList.remove('d-none');
     this.authView.switchMode('login');
@@ -246,6 +263,7 @@ class AppController {
 
   private async enterAuthenticatedState(user: UserDTO): Promise<void> {
     this.currentUser = user;
+    this.sidebarNewCampaignBtn.classList.toggle('d-none', user.role !== 'DM');
     this.userNameLabel.textContent = user.username;
     this.userRoleBadge.textContent = user.role;
     this.userRoleBadge.className = `vtt-badge ${

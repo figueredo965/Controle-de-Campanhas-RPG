@@ -47,6 +47,17 @@ export class SettingsView {
     this.callbacks = callbacks;
   }
 
+  /**
+   * Abre o formulário de criação de campanha em estado limpo (sem modo de edição ativo).
+   */
+  public openNewCampaignForm(): void {
+    this.editingCampaignId = null;
+    this.showCampaignForm = true;
+    if (this.lastState && this.lastState.currentUser.role === 'DM') {
+      void this.render(this.lastState);
+    }
+  }
+
   public async render(state: SettingsViewState): Promise<void> {
     this.lastState = state;
     const isDm = state.currentUser.role === 'DM';

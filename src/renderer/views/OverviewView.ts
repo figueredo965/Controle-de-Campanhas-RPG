@@ -22,6 +22,7 @@ export interface OverviewViewState {
 
 export interface OverviewViewCallbacks {
   onNavigate: (viewKey: string) => void;
+  onNewCampaign?: () => void;
   onOpenCharacterInventory?: (characterId: number) => void;
 }
 
@@ -66,7 +67,13 @@ export class OverviewView {
         : undefined;
 
       if (actionBtn) {
-        actionBtn.addEventListener('click', () => this.callbacks.onNavigate('settings'));
+        actionBtn.addEventListener('click', () => {
+          if (this.callbacks.onNewCampaign) {
+            this.callbacks.onNewCampaign();
+          } else {
+            this.callbacks.onNavigate('settings');
+          }
+        });
       }
 
       this.container.appendChild(
@@ -148,13 +155,26 @@ export class OverviewView {
     bannerActions.appendChild(journalBtn);
 
     if (isDm) {
+      const newCampaignBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-plus-lg', 'me-1'), 'Nova Campanha']
+      });
+      newCampaignBtn.addEventListener('click', () => {
+        if (this.callbacks.onNewCampaign) {
+          this.callbacks.onNewCampaign();
+        } else {
+          this.callbacks.onNavigate('settings');
+        }
+      });
+
       const editBtn = DomHelper.createElement('button', {
         className: 'btn btn-vtt-gold-outline btn-sm',
         attrs: { type: 'button' },
         children: [DomHelper.icon('bi-sliders', 'me-1'), 'Gerenciar Mesa']
       });
       editBtn.addEventListener('click', () => this.callbacks.onNavigate('settings'));
-      bannerActions.appendChild(editBtn);
+      bannerActions.append(newCampaignBtn, editBtn);
     }
 
     topRow.appendChild(bannerActions);
