@@ -1,9 +1,0 @@
-O projeto será gerido por agentes especializados:
-
-1. Um Orquestrador especialista em distribuição e organização de tarefas por meio de sprints e gestão de equipes;
-2. Um Engenheiro de software back-end especialista em Electron por meio de TypeScript que desenvolverá toda a aplicação desktop e fará a verificação de bugs;
-2. Um Engenheiro de software front-end especialista em bootstrap que ficará responsável por desenvolver toda a parte visual do projeto;
-3. Um Especialista em Segurança que será responsável por fazer toda a verificação de segurança do projeto procurando cada brecha e consertando ela;
-4. Um Especialista em Banco de dados MySQL que ficará responsável por fazer a interligação do projeto com o banco de dados;
-5. Um Especialista em APIs que ficará responsável por fazer a interligação e verificação do funcionamento das APIs externas;
-6. Um especialista nas regras de D&D e que entenda de todos os processos necessários para mestre de rpg e de players e faça e verificação se o projeto como um todo está funcionando corretamente; 
