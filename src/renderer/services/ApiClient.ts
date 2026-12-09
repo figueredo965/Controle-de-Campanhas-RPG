@@ -28,6 +28,14 @@ import type {
   SessionInput,
   TranslationResult,
   UserDTO,
+  VttAssetCategory,
+  VttAssetImportResult,
+  VttSceneDTO,
+  VttSceneInput,
+  VttSceneUpdateInput,
+  VttTokenDTO,
+  VttTokenInput,
+  VttTokenUpdateInput,
   WhatsAppConfig,
   WhatsAppSendResult
 } from '../../shared/types';
@@ -320,6 +328,79 @@ export class ApiClient {
     this.unwrap(
       await this.bridge.audio.deleteTrack(id),
       'Falha ao remover faixa de áudio da campanha.'
+    );
+  }
+
+  // Tabletop VTT
+  public async listVttScenes(campaignId: number): Promise<VttSceneDTO[]> {
+    return this.unwrap(
+      await this.bridge.vtt.listScenes(campaignId),
+      'Falha ao listar cenas do Tabletop.'
+    );
+  }
+
+  public async createVttScene(input: VttSceneInput): Promise<VttSceneDTO> {
+    return this.unwrap(
+      await this.bridge.vtt.createScene(input),
+      'Falha ao criar cena do Tabletop.'
+    );
+  }
+
+  public async updateVttScene(id: number, input: VttSceneUpdateInput): Promise<VttSceneDTO> {
+    return this.unwrap(
+      await this.bridge.vtt.updateScene(id, input),
+      'Falha ao atualizar cena do Tabletop.'
+    );
+  }
+
+  public async deleteVttScene(id: number): Promise<void> {
+    this.unwrap(
+      await this.bridge.vtt.deleteScene(id),
+      'Falha ao excluir cena do Tabletop.'
+    );
+  }
+
+  public async setActiveVttScene(campaignId: number, sceneId: number): Promise<VttSceneDTO> {
+    return this.unwrap(
+      await this.bridge.vtt.setActiveScene(campaignId, sceneId),
+      'Falha ao definir cena ativa do Tabletop.'
+    );
+  }
+
+  public async listVttTokens(sceneId: number): Promise<VttTokenDTO[]> {
+    return this.unwrap(
+      await this.bridge.vtt.listTokens(sceneId),
+      'Falha ao listar tokens da cena.'
+    );
+  }
+
+  public async createVttToken(input: VttTokenInput): Promise<VttTokenDTO> {
+    return this.unwrap(
+      await this.bridge.vtt.createToken(input),
+      'Falha ao adicionar token à cena.'
+    );
+  }
+
+  public async updateVttToken(id: number, input: VttTokenUpdateInput): Promise<VttTokenDTO> {
+    return this.unwrap(
+      await this.bridge.vtt.updateToken(id, input),
+      'Falha ao atualizar token da cena.'
+    );
+  }
+
+  public async deleteVttToken(id: number): Promise<void> {
+    this.unwrap(
+      await this.bridge.vtt.deleteToken(id),
+      'Falha ao excluir token da cena.'
+    );
+  }
+
+  public async importVttImageAsset(
+    category: VttAssetCategory
+  ): Promise<VttAssetImportResult | null> {
+    return this.unwrap(
+      await this.bridge.vtt.importImageAsset(category),
+      'Falha ao importar imagem para o Tabletop.'
     );
   }
 }

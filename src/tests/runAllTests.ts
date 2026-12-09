@@ -555,6 +555,7 @@ function testBuildArtifactsPresence(): void {
     'renderer/index.html',
     'renderer/styles/theme.css',
     'renderer/app.js',
+    'renderer/components/VttCanvasBoard.js',
     'renderer/services/AudioManager.js',
     'shared/DndRulesHelper.js',
     'shared/ipcChannels.js'

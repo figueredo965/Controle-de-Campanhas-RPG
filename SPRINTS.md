@@ -197,7 +197,7 @@
 
 ---
 
-### ⏳ Sprint VTT 2 — Motor de Canvas Konva.js (`VttCanvasBoard.ts`) e Cliente Renderer
+### ✅ Sprint VTT 2 — Motor de Canvas Konva.js (`VttCanvasBoard.ts`) e Cliente Renderer (Concluída)
 
 **Objetivo:** Instalar o `konva` e construir o motor gráfico interativo do tabuleiro em 5 camadas com câmera suave (zoom/pan), *snap-to-grid*, régua tática, áreas de magia, névoa de guerra e manipulação de tokens.
 
