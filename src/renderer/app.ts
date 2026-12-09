@@ -9,7 +9,7 @@ import type {
 } from '../shared/types';
 import { QuickInfoPanel } from './components/QuickInfoPanel.js';
 import { ApiClient } from './services/ApiClient.js';
-import { AudioManager } from './services/AudioManager.js';
+import { AudioManager, AudioPlaybackState } from './services/AudioManager.js';
 import { DomHelper } from './utils/DomHelper.js';
 import { ApisView } from './views/ApisView.js';
 import { AuthView } from './views/AuthView.js';
@@ -74,6 +74,17 @@ class AppController {
   private readonly userRoleBadge = DomHelper.byId<HTMLElement>('current-user-role');
   private readonly logoutBtn = DomHelper.byId<HTMLButtonElement>('logout-btn');
   private readonly navContainer = DomHelper.byId<HTMLElement>('main-nav');
+
+  private readonly audioBgmLabel = DomHelper.byId<HTMLElement>('audio-bar-bgm-label');
+  private readonly audioAmbienceLabel = DomHelper.byId<HTMLElement>('audio-bar-ambience-label');
+  private readonly audioPlayBtn = DomHelper.byId<HTMLButtonElement>('audio-bar-play-btn');
+  private readonly audioStopBtn = DomHelper.byId<HTMLButtonElement>('audio-bar-stop-btn');
+  private readonly audioMuteBtn = DomHelper.byId<HTMLButtonElement>('audio-bar-mute-btn');
+  private readonly audioVolMaster = DomHelper.byId<HTMLInputElement>('audio-vol-master');
+  private readonly audioVolBgm = DomHelper.byId<HTMLInputElement>('audio-vol-bgm');
+  private readonly audioVolAmbience = DomHelper.byId<HTMLInputElement>('audio-vol-ambience');
+  private readonly audioVolSfx = DomHelper.byId<HTMLInputElement>('audio-vol-sfx');
+  private lastAudioErrorShown: string | null = null;
 
   private readonly authView: AuthView;
   private readonly quickInfoPanel: QuickInfoPanel;
@@ -161,6 +172,7 @@ class AppController {
     });
 
     this.bindGlobalEvents();
+    this.bindAudioBarEvents();
   }
 
   public async initialize(): Promise<void> {
@@ -234,6 +246,90 @@ class AppController {
         this.applyPanelStates();
       }
     });
+  }
+
+  private bindAudioBarEvents(): void {
+    this.audioPlayBtn.addEventListener('click', () => {
+      const state = this.audioManager.getState();
+      if (state.bgm.trackId !== null) {
+        this.audioManager.togglePlayPause('bgm');
+      } else if (state.ambience.trackId !== null) {
+        this.audioManager.togglePlayPause('ambience');
+      }
+    });
+
+    this.audioStopBtn.addEventListener('click', () => {
+      this.audioManager.stopAll();
+    });
+
+    this.audioMuteBtn.addEventListener('click', () => {
+      this.audioManager.toggleMute();
+    });
+
+    this.audioVolMaster.addEventListener('input', () => {
+      this.audioManager.setMasterVolume(Number(this.audioVolMaster.value) / 100);
+    });
+    this.audioVolBgm.addEventListener('input', () => {
+      this.audioManager.setChannelVolume('bgm', Number(this.audioVolBgm.value) / 100);
+    });
+    this.audioVolAmbience.addEventListener('input', () => {
+      this.audioManager.setChannelVolume('ambience', Number(this.audioVolAmbience.value) / 100);
+    });
+    this.audioVolSfx.addEventListener('input', () => {
+      this.audioManager.setChannelVolume('sfx', Number(this.audioVolSfx.value) / 100);
+    });
+
+    this.audioManager.onStateChange((state) => {
+      this.renderAudioBarState(state);
+    });
+  }
+
+  private renderAudioBarState(state: AudioPlaybackState): void {
+    const bgmStatus =
+      state.bgm.trackId !== null
+        ? `BGM: ${state.bgm.title}${state.bgm.paused ? ' (Pausado)' : ''}`
+        : 'BGM: Silêncio';
+    this.audioBgmLabel.textContent = bgmStatus;
+
+    const ambParts: string[] = [];
+    if (state.ambience.trackId !== null) {
+      ambParts.push(`Ambiente: ${state.ambience.title}${state.ambience.paused ? ' (Pausado)' : ''}`);
+    } else {
+      ambParts.push('Ambiente: Inativo');
+    }
+    if (state.activeSfxCount > 0) {
+      ambParts.push(`${state.activeSfxCount} SFX ativo(s)`);
+    }
+    this.audioAmbienceLabel.textContent = ambParts.join(' • ');
+
+    const hasLoopTrack = state.bgm.trackId !== null || state.ambience.trackId !== null;
+    const isPlayingLoop = state.bgm.playing || state.ambience.playing;
+    this.audioPlayBtn.disabled = !hasLoopTrack;
+    DomHelper.clear(this.audioPlayBtn);
+    this.audioPlayBtn.appendChild(
+      DomHelper.icon(isPlayingLoop ? 'bi-pause-fill' : 'bi-play-fill')
+    );
+
+    this.audioStopBtn.disabled = !hasLoopTrack && state.activeSfxCount === 0;
+
+    DomHelper.clear(this.audioMuteBtn);
+    this.audioMuteBtn.appendChild(
+      DomHelper.icon(state.muted ? 'bi-volume-mute-fill' : 'bi-volume-up-fill')
+    );
+    this.audioMuteBtn.classList.toggle('btn-vtt-danger-outline', state.muted);
+    this.audioMuteBtn.classList.toggle('btn-vtt-outline', !state.muted);
+
+    this.audioVolMaster.value = String(Math.round(state.masterVolume * 100));
+    this.audioVolBgm.value = String(Math.round(state.volumes.bgm * 100));
+    this.audioVolAmbience.value = String(Math.round(state.volumes.ambience * 100));
+    this.audioVolSfx.value = String(Math.round(state.volumes.sfx * 100));
+
+    if (state.lastError && state.lastError !== this.lastAudioErrorShown) {
+      this.lastAudioErrorShown = state.lastError;
+      DomHelper.showToast(state.lastError, 'danger');
+    } else if (!state.lastError) {
+      this.lastAudioErrorShown = null;
+    }
   }
 
   private openNewCampaignCreator(): void {

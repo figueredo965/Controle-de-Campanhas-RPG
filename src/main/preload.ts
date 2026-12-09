@@ -71,6 +71,7 @@ const CHANNELS: typeof IPC_CHANNELS = {
   API_UTILITY_COINS: 'api:utility-coins',
 
   AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
+  AUDIO_FREESOUND_STATUS: 'audio:freesound-status',
   AUDIO_SELECT_LOCAL_FILES: 'audio:select-local-files',
   AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
   AUDIO_CREATE_TRACK: 'audio:create-track',
@@ -146,6 +147,7 @@ const dndDesktopBridge: DndDesktopBridge = {
       invoke(CHANNELS.API_UTILITY_COINS, pp, gp, ep, sp, cp)
   },
   audio: {
+    getFreesoundStatus: () => invoke(CHANNELS.AUDIO_FREESOUND_STATUS),
     searchFreesound: (query: string, maxDurationSec?: number, pageSize?: number) =>
       invoke(CHANNELS.AUDIO_SEARCH_FREESOUND, query, maxDurationSec, pageSize),
     selectLocalFiles: () => invoke(CHANNELS.AUDIO_SELECT_LOCAL_FILES),

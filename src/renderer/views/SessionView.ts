@@ -1,4 +1,8 @@
 import type {
+  AudioChannel,
+  CampaignAudioTrackDTO,
+  FreesoundResultDTO,
+  LocalAudioFileSelection,
   NotificationLogDTO,
   SessionDTO,
   SessionInput,
@@ -7,6 +11,7 @@ import type {
   WhatsAppSendResult
 } from '../../shared/types';
 import { ApiClient } from '../services/ApiClient.js';
+import { AudioManager } from '../services/AudioManager.js';
 import { DomHelper } from '../utils/DomHelper.js';
 
 export interface SessionViewState {
@@ -23,20 +28,31 @@ export interface SessionViewState {
 export class SessionView {
   private readonly container = DomHelper.byId<HTMLDivElement>('view-sessions');
   private readonly api: ApiClient;
+  private readonly audioManager = AudioManager.getInstance();
   private readonly onSessionsUpdated: () => Promise<void>;
 
   private sessions: SessionDTO[] = [];
   private logs: NotificationLogDTO[] = [];
+  private audioTracks: CampaignAudioTrackDTO[] = [];
+  private pendingLocalFiles: LocalAudioFileSelection[] = [];
+  private showFreesoundPanel = false;
+  private freesoundQuery = '';
+  private freesoundMaxDuration = 30;
+  private freesoundResults: FreesoundResultDTO[] = [];
   private lastDispatchResults: WhatsAppSendResult[] = [];
   private editingSessionId: number | null = null;
   private showSessionForm = false;
   private formStatus: SessionStatus = 'CONCLUIDA';
   private completingScheduled = false;
   private lastState: SessionViewState | null = null;
+  private activeSoundboardSection: HTMLElement | null = null;
 
   constructor(api: ApiClient, onSessionsUpdated: () => Promise<void>) {
     this.api = api;
     this.onSessionsUpdated = onSessionsUpdated;
+    this.audioManager.onStateChange(() => {
+      this.syncSoundboardActiveHighlights();
+    });
   }
 
   public async render(state: SessionViewState): Promise<void> {
@@ -122,9 +138,10 @@ export class SessionView {
     }
 
     try {
-      [this.sessions, this.logs] = await Promise.all([
+      [this.sessions, this.logs, this.audioTracks] = await Promise.all([
         this.api.listSessionsByCampaign(state.activeCampaignId),
-        this.api.listWhatsAppLogs(state.activeCampaignId)
+        this.api.listWhatsAppLogs(state.activeCampaignId),
+        this.api.listAudioTracksByCampaign(state.activeCampaignId).catch(() => [] as CampaignAudioTrackDTO[])
       ]);
     } catch (error) {
       this.container.appendChild(
@@ -158,6 +175,10 @@ export class SessionView {
       this.buildSessionHistoryCard(completedSessions, isDm, state.activeCampaignId)
     );
 
+    const soundboardCard = this.buildSoundboardCard(isDm, state.activeCampaignId);
+    this.activeSoundboardSection = soundboardCard;
+    rightCol.appendChild(soundboardCard);
+
     if (isDm) {
       rightCol.appendChild(this.buildWhatsAppDispatchCard(state.activeCampaignId));
     }
@@ -165,6 +186,7 @@ export class SessionView {
 
     row.append(leftCol, rightCol);
     this.container.appendChild(row);
+    this.syncSoundboardActiveHighlights();
   }
 
   private getScheduledSessions(): SessionDTO[] {
@@ -796,6 +818,601 @@ export class SessionView {
     }
 
     return card;
+  }
+
+  private buildSoundboardCard(isDm: boolean, campaignId: number): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+    const headerActions: HTMLElement[] = [];
+
+    if (isDm) {
+      const localBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-folder-plus', 'me-1'), 'Áudio Local']
+      });
+      localBtn.addEventListener('click', () => void this.handleSelectLocalAudioFiles());
+
+      const freesoundBtn = DomHelper.createElement('button', {
+        className: `btn btn-sm ${this.showFreesoundPanel ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-search', 'me-1'), 'Freesound SFX']
+      });
+      freesoundBtn.addEventListener('click', () => {
+        this.showFreesoundPanel = !this.showFreesoundPanel;
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+
+      headerActions.push(localBtn, freesoundBtn);
+    } else {
+      headerActions.push(
+        DomHelper.createElement('span', {
+          className: 'vtt-badge vtt-badge-neutral',
+          text: 'Somente leitura'
+        })
+      );
+    }
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header flex-wrap',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-soundwave'), 'Soundboard da Campanha']
+          }),
+          DomHelper.createElement('div', {
+            className: 'd-flex align-items-center gap-2 flex-wrap',
+            children: headerActions
+          })
+        ]
+      })
+    );
+
+    if (isDm && this.pendingLocalFiles.length > 0) {
+      card.appendChild(this.buildPendingLocalImportForm(campaignId));
+    }
+
+    if (isDm && this.showFreesoundPanel) {
+      card.appendChild(this.buildFreesoundSearchPanel(campaignId));
+    }
+
+    const playback = this.audioManager.getState();
+    const activeBanner = DomHelper.createElement('div', {
+      className: 'vtt-subcard p-2 px-3 mb-3 d-flex align-items-center justify-content-between gap-2 flex-wrap',
+      attrs: { 'data-soundboard-status': 'true' }
+    });
+    const statusText = DomHelper.createElement('span', {
+      className: 'xsmall vtt-muted text-truncate',
+      attrs: { 'data-soundboard-status-text': 'true' },
+      text: this.formatActiveAudioSummary(playback)
+    });
+    activeBanner.appendChild(statusText);
+    card.appendChild(activeBanner);
+
+    if (this.audioTracks.length === 0) {
+      card.appendChild(
+        DomHelper.createElement('p', {
+          className: 'small vtt-muted mb-0',
+          text: isDm
+            ? 'Nenhuma faixa salva no Soundboard. Importe áudios locais ou busque efeitos SFX no Freesound.'
+            : 'Nenhuma trilha ou efeito sonoro cadastrado pelo Mestre nesta campanha.'
+        })
+      );
+      return card;
+    }
+
+    const channelDefs: Array<{ key: AudioChannel; label: string; icon: string }> = [
+      { key: 'bgm', label: 'Música de Cena (BGM)', icon: 'bi-music-note-list' },
+      { key: 'ambience', label: 'Camadas de Ambiente', icon: 'bi-cloud-drizzle-fill' },
+      { key: 'sfx', label: 'Efeitos Sonoros (SFX)', icon: 'bi-lightning-fill' }
+    ];
+
+    const groupsWrap = DomHelper.createElement('div', { className: 'vstack gap-3' });
+
+    for (const ch of channelDefs) {
+      const tracks = this.audioTracks.filter((t) => t.channel === ch.key);
+      if (tracks.length === 0) {
+        continue;
+      }
+
+      const group = DomHelper.createElement('div');
+      const stopChannelBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall',
+        attrs: { type: 'button', 'data-stop-channel': ch.key },
+        children: [DomHelper.icon('bi-stop-fill', 'me-1'), 'Parar']
+      });
+      stopChannelBtn.addEventListener('click', () => {
+        this.audioManager.stopChannel(ch.key);
+      });
+
+      group.appendChild(
+        DomHelper.createElement('div', {
+          className: 'd-flex align-items-center justify-content-between mb-2',
+          children: [
+            DomHelper.createElement('span', {
+              className: 'xsmall fw-bold text-uppercase vtt-muted d-flex align-items-center gap-1',
+              children: [DomHelper.icon(ch.icon, 'text-gold'), `${ch.label} (${tracks.length})`]
+            }),
+            stopChannelBtn
+          ]
+        })
+      );
+
+      const grid = DomHelper.createElement('div', { className: 'vtt-soundboard-grid' });
+      for (const track of tracks) {
+        grid.appendChild(this.buildSoundPad(track, isDm));
+      }
+      group.appendChild(grid);
+      groupsWrap.appendChild(group);
+    }
+
+    card.appendChild(groupsWrap);
+    return card;
+  }
+
+  private buildSoundPad(track: CampaignAudioTrackDTO, isDm: boolean): HTMLElement {
+    const pad = DomHelper.createElement('div', {
+      className: 'vtt-sound-pad',
+      attrs: {
+        'data-track-id': String(track.id),
+        'data-track-channel': track.channel
+      }
+    });
+
+    const triggerBtn = DomHelper.createElement('button', {
+      className: 'vtt-sound-pad-trigger',
+      attrs: {
+        type: 'button',
+        title: track.sourceType === 'freesound' ? 'Tocar faixa do Freesound' : 'Tocar arquivo local'
+      },
+      children: [
+        DomHelper.createElement('div', {
+          className: 'd-flex align-items-center gap-1 fw-semibold small text-truncate',
+          children: [
+            DomHelper.icon(
+              track.channel === 'sfx' ? 'bi-play-circle-fill' : 'bi-disc-fill',
+              'text-gold flex-shrink-0'
+            ),
+            DomHelper.createElement('span', { className: 'text-truncate', text: track.title })
+          ]
+        })
+      ]
+    });
+
+    triggerBtn.addEventListener('click', () => {
+      try {
+        if (track.channel === 'bgm') {
+          this.audioManager.playBgm(track.id, track.sourceUrl, track.defaultVolume, 1500, track.title);
+        } else if (track.channel === 'ambience') {
+          this.audioManager.playAmbience(
+            track.id,
+            track.sourceUrl,
+            track.defaultVolume,
+            800,
+            track.title
+          );
+        } else {
+          this.audioManager.playSfx(track.sourceUrl, track.defaultVolume);
+        }
+      } catch (error) {
+        DomHelper.showToast(
+          error instanceof Error ? error.message : 'Falha ao iniciar reprodução.',
+          'danger'
+        );
+      }
+    });
+
+    const footer = DomHelper.createElement('div', {
+      className: 'd-flex align-items-center justify-content-between gap-2'
+    });
+    const metaText =
+      track.sourceType === 'freesound'
+        ? track.authorName
+          ? `CC • ${track.authorName}`
+          : 'Freesound'
+        : 'Arquivo Local';
+
+    footer.appendChild(
+      DomHelper.createElement('span', {
+        className: 'xsmall vtt-muted text-truncate',
+        attrs: { title: track.license ? `Licença: ${track.license}` : metaText },
+        text: metaText
+      })
+    );
+
+    if (isDm) {
+      const delBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-danger-outline btn-sm py-0 px-1 xsmall flex-shrink-0',
+        attrs: { type: 'button', title: 'Remover faixa do Soundboard' },
+        children: [DomHelper.icon('bi-trash')]
+      });
+      delBtn.addEventListener('click', () => void this.handleDeleteAudioTrack(track));
+      footer.appendChild(delBtn);
+    }
+
+    pad.append(triggerBtn, footer);
+    return pad;
+  }
+
+  private buildPendingLocalImportForm(campaignId: number): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-subcard p-3 mb-3' });
+    box.appendChild(
+      DomHelper.createElement('div', {
+        className: 'd-flex align-items-center justify-content-between mb-2',
+        children: [
+          DomHelper.createElement('strong', {
+            className: 'small text-gold',
+            text: `Importar ${this.pendingLocalFiles.length} arquivo(s) local(is)`
+          }),
+          (() => {
+            const closeBtn = DomHelper.createElement('button', {
+              className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall',
+              attrs: { type: 'button' },
+              text: 'Cancelar'
+            });
+            closeBtn.addEventListener('click', () => {
+              this.pendingLocalFiles = [];
+              if (this.lastState) {
+                void this.render(this.lastState);
+              }
+            });
+            return closeBtn;
+          })()
+        ]
+      })
+    );
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+    const rowsData: Array<{
+      file: LocalAudioFileSelection;
+      titleIn: HTMLInputElement;
+      channelSelect: HTMLSelectElement;
+      volIn: HTMLInputElement;
+    }> = [];
+
+    for (const file of this.pendingLocalFiles) {
+      const titleIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'text', maxlength: '150', required: 'true' }
+      });
+      titleIn.value = file.title;
+
+      const channelSelect = DomHelper.createElement('select', {
+        className: 'form-select form-select-sm'
+      });
+      for (const [val, label] of [
+        ['bgm', 'BGM (Cena)'],
+        ['ambience', 'Ambiente'],
+        ['sfx', 'SFX']
+      ] as const) {
+        channelSelect.appendChild(DomHelper.createElement('option', { text: label, attrs: { value: val } }));
+      }
+
+      const volIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'number', min: '0.1', max: '1', step: '0.1' }
+      });
+      volIn.value = '0.7';
+
+      const row = DomHelper.createElement('div', { className: 'row g-2 align-items-center' });
+      const titleCol = DomHelper.createElement('div', { className: 'col-12 col-sm-5' });
+      titleCol.appendChild(titleIn);
+      const chCol = DomHelper.createElement('div', { className: 'col-7 col-sm-4' });
+      chCol.appendChild(channelSelect);
+      const volCol = DomHelper.createElement('div', { className: 'col-5 col-sm-3' });
+      volCol.appendChild(volIn);
+
+      row.append(titleCol, chCol, volCol);
+      list.appendChild(row);
+      rowsData.push({ file, titleIn, channelSelect, volIn });
+    }
+
+    const saveAllBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm mt-2',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-check2-circle', 'me-1'), 'Salvar no Soundboard']
+    });
+    saveAllBtn.addEventListener('click', () => {
+      void (async () => {
+        try {
+          saveAllBtn.disabled = true;
+          for (const item of rowsData) {
+            await this.api.createAudioTrack({
+              campaignId,
+              title: item.titleIn.value.trim() || item.file.title,
+              channel: item.channelSelect.value as AudioChannel,
+              sourceType: 'local',
+              sourceUrl: item.file.filePath,
+              defaultVolume: Number(item.volIn.value) || 0.7
+            });
+          }
+          this.pendingLocalFiles = [];
+          DomHelper.showToast('Faixas locais adicionadas ao Soundboard!', 'success');
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(
+            error instanceof Error ? error.message : 'Erro ao salvar áudio local.',
+            'danger'
+          );
+        } finally {
+          saveAllBtn.disabled = false;
+        }
+      })();
+    });
+
+    box.append(list, saveAllBtn);
+    return box;
+  }
+
+  private buildFreesoundSearchPanel(campaignId: number): HTMLElement {
+    const panel = DomHelper.createElement('div', { className: 'vtt-subcard p-3 mb-3' });
+    panel.appendChild(
+      DomHelper.createElement('div', {
+        className: 'd-flex align-items-center justify-content-between mb-2',
+        children: [
+          DomHelper.createElement('strong', {
+            className: 'small text-gold',
+            text: 'Buscar Efeitos Sonoros (Freesound API)'
+          }),
+          DomHelper.createElement('span', {
+            className: 'xsmall vtt-muted',
+            text: 'Atribuição CC automática'
+          })
+        ]
+      })
+    );
+
+    const form = DomHelper.createElement('form', { className: 'row g-2 mb-2' });
+    const queryIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '120', placeholder: 'Ex.: tavern, sword, rain, dragon...' }
+    });
+    queryIn.value = this.freesoundQuery;
+
+    const durSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    for (const sec of [10, 20, 30, 60, 120]) {
+      const opt = DomHelper.createElement('option', {
+        text: `Até ${sec}s`,
+        attrs: { value: String(sec) }
+      });
+      if (sec === this.freesoundMaxDuration) {
+        opt.selected = true;
+      }
+      durSelect.appendChild(opt);
+    }
+
+    const searchBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm w-100',
+      attrs: { type: 'submit' },
+      text: 'Buscar'
+    });
+
+    const qCol = DomHelper.createElement('div', { className: 'col-12 col-sm-6' });
+    qCol.appendChild(queryIn);
+    const dCol = DomHelper.createElement('div', { className: 'col-7 col-sm-3' });
+    dCol.appendChild(durSelect);
+    const bCol = DomHelper.createElement('div', { className: 'col-5 col-sm-3' });
+    bCol.appendChild(searchBtn);
+    form.append(qCol, dCol, bCol);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.freesoundQuery = queryIn.value.trim();
+      this.freesoundMaxDuration = Number(durSelect.value) || 30;
+      void (async () => {
+        try {
+          searchBtn.disabled = true;
+          this.freesoundResults = await this.api.searchFreesound(
+            this.freesoundQuery,
+            this.freesoundMaxDuration,
+            12
+          );
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(
+            error instanceof Error ? error.message : 'Erro ao consultar Freesound API.',
+            'danger'
+          );
+        } finally {
+          searchBtn.disabled = false;
+        }
+      })();
+    });
+
+    panel.appendChild(form);
+
+    if (this.freesoundResults.length === 0) {
+      panel.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted',
+          text: this.freesoundQuery
+            ? 'Nenhum resultado encontrado para este termo/duração.'
+            : 'Digite um termo em inglês (ex.: sword slash, campfire, thunder) para pré-ouvir e fixar.'
+        })
+      );
+      return panel;
+    }
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2 mt-2' });
+    for (const item of this.freesoundResults) {
+      const previewUrl = item.previewMp3 || item.previewOgg;
+      const itemBox = DomHelper.createElement('div', {
+        className: 'vtt-card p-2 px-3'
+      });
+
+      const titleRow = DomHelper.createElement('div', {
+        className: 'd-flex align-items-center justify-content-between gap-2'
+      });
+      titleRow.append(
+        DomHelper.createElement('strong', { className: 'small text-truncate', text: item.name }),
+        DomHelper.createElement('span', {
+          className: 'xsmall vtt-muted flex-shrink-0',
+          text: `${item.duration.toFixed(1)}s`
+        })
+      );
+
+      const metaRow = DomHelper.createElement('div', {
+        className: 'xsmall vtt-muted text-truncate mb-2',
+        text: `Autor: ${item.username} • Licença: ${item.license || 'Creative Commons'}`
+      });
+
+      const channelSelect = DomHelper.createElement('select', {
+        className: 'form-select form-select-sm w-auto'
+      });
+      for (const [val, label] of [
+        ['sfx', 'SFX'],
+        ['ambience', 'Ambiente'],
+        ['bgm', 'BGM']
+      ] as const) {
+        channelSelect.appendChild(DomHelper.createElement('option', { text: label, attrs: { value: val } }));
+      }
+
+      const previewBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-play-fill', 'me-1'), 'Ouvir Prévia']
+      });
+      previewBtn.disabled = !previewUrl;
+      previewBtn.addEventListener('click', () => {
+        if (previewUrl) {
+          this.audioManager.playSfx(previewUrl, 0.8);
+        }
+      });
+
+      const saveBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-pin-angle-fill', 'me-1'), 'Salvar no Soundboard']
+      });
+      saveBtn.disabled = !previewUrl;
+      saveBtn.addEventListener('click', () => {
+        if (!previewUrl) {
+          return;
+        }
+        void (async () => {
+          try {
+            saveBtn.disabled = true;
+            await this.api.createAudioTrack({
+              campaignId,
+              title: item.name.slice(0, 150),
+              channel: channelSelect.value as AudioChannel,
+              sourceType: 'freesound',
+              sourceUrl: previewUrl,
+              defaultVolume: 0.8,
+              authorName: item.username,
+              license: item.license
+            });
+            DomHelper.showToast(`"${item.name}" salvo no Soundboard!`, 'success');
+            if (this.lastState) {
+              await this.render(this.lastState);
+            }
+          } catch (error) {
+            DomHelper.showToast(
+              error instanceof Error ? error.message : 'Erro ao salvar faixa do Freesound.',
+              'danger'
+            );
+            saveBtn.disabled = false;
+          }
+        })();
+      });
+
+      const actionsRow = DomHelper.createElement('div', {
+        className: 'd-flex align-items-center gap-2 flex-wrap',
+        children: [previewBtn, channelSelect, saveBtn]
+      });
+
+      itemBox.append(titleRow, metaRow, actionsRow);
+      list.appendChild(itemBox);
+    }
+
+    panel.appendChild(list);
+    return panel;
+  }
+
+  private syncSoundboardActiveHighlights(): void {
+    if (!this.activeSoundboardSection || !this.activeSoundboardSection.isConnected) {
+      return;
+    }
+
+    const playback = this.audioManager.getState();
+    const statusText = this.activeSoundboardSection.querySelector<HTMLElement>(
+      '[data-soundboard-status-text="true"]'
+    );
+    if (statusText) {
+      statusText.textContent = this.formatActiveAudioSummary(playback);
+    }
+
+    const pads = this.activeSoundboardSection.querySelectorAll<HTMLElement>('[data-track-id]');
+    pads.forEach((pad) => {
+      const trackId = Number(pad.dataset.trackId);
+      const ch = pad.dataset.trackChannel;
+      const isActive =
+        (ch === 'bgm' && playback.bgm.trackId === trackId) ||
+        (ch === 'ambience' && playback.ambience.trackId === trackId);
+      pad.classList.toggle('is-active', isActive);
+    });
+  }
+
+  private formatActiveAudioSummary(state: ReturnType<AudioManager['getState']>): string {
+    const parts: string[] = [];
+    if (state.bgm.trackId !== null) {
+      parts.push(`BGM: ${state.bgm.title}${state.bgm.paused ? ' (Pausado)' : ''}`);
+    }
+    if (state.ambience.trackId !== null) {
+      parts.push(`Ambiente: ${state.ambience.title}${state.ambience.paused ? ' (Pausado)' : ''}`);
+    }
+    if (state.activeSfxCount > 0) {
+      parts.push(`${state.activeSfxCount} SFX tocando`);
+    }
+    return parts.length > 0 ? parts.join(' • ') : 'Nenhum áudio em reprodução no momento.';
+  }
+
+  private async handleSelectLocalAudioFiles(): Promise<void> {
+    try {
+      const files = await this.api.selectLocalAudioFiles();
+      if (files.length === 0) {
+        return;
+      }
+      this.pendingLocalFiles = files;
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(
+        error instanceof Error ? error.message : 'Erro ao selecionar arquivos locais.',
+        'danger'
+      );
+    }
+  }
+
+  private async handleDeleteAudioTrack(track: CampaignAudioTrackDTO): Promise<void> {
+    if (!window.confirm(`Remover "${track.title}" do Soundboard da campanha?`)) {
+      return;
+    }
+    try {
+      await this.api.deleteAudioTrack(track.id);
+      const state = this.audioManager.getState();
+      if (track.channel === 'bgm' && state.bgm.trackId === track.id) {
+        this.audioManager.stopChannel('bgm');
+      } else if (track.channel === 'ambience' && state.ambience.trackId === track.id) {
+        this.audioManager.stopChannel('ambience');
+      }
+      DomHelper.showToast('Faixa removida do Soundboard.', 'info');
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(
+        error instanceof Error ? error.message : 'Erro ao remover faixa.',
+        'danger'
+      );
+    }
   }
 
   private buildNotificationLogsCard(): HTMLElement {

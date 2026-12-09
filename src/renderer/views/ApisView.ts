@@ -3,11 +3,13 @@ import type {
   CampaignDTO,
   DndApiSearchResult,
   DndSearchCategory,
+  FreesoundResultDTO,
   NotificationLogDTO,
   TranslationResult,
   UserDTO
 } from '../../shared/types';
 import { ApiClient } from '../services/ApiClient.js';
+import { AudioManager } from '../services/AudioManager.js';
 import { DomHelper } from '../utils/DomHelper.js';
 
 export interface ApisViewState {
@@ -31,6 +33,9 @@ export class ApisView {
   private detailedResult: DndApiSearchResult | null = null;
   private lastTranslation: TranslationResult | null = null;
   private lastAtmosphere: AdventureAtmosphereDTO | null = null;
+  private freesoundConfigured: boolean | null = null;
+  private freesoundTestQuery = 'sword';
+  private freesoundTestResults: FreesoundResultDTO[] = [];
   private lastState: ApisViewState | null = null;
 
   constructor(api: ApiClient) {
@@ -41,10 +46,17 @@ export class ApisView {
     this.lastState = state;
     DomHelper.clear(this.container);
 
+    try {
+      const fsStatus = await this.api.getFreesoundStatus();
+      this.freesoundConfigured = fsStatus.configured;
+    } catch {
+      this.freesoundConfigured = false;
+    }
+
     this.container.appendChild(
       DomHelper.createSectionHeader(
         'Integrações & APIs da Mesa',
-        'Consulta D&D 5e, tradução EN→PT-BR em tempo real, ambientação climática e logs WhatsApp.',
+        'Consulta D&D 5e, tradução EN→PT-BR em tempo real, ambientação climática, Freesound SFX e logs WhatsApp.',
         'bi-globe2'
       )
     );
@@ -57,6 +69,7 @@ export class ApisView {
     leftCol.appendChild(this.buildTranslationCard());
 
     rightCol.appendChild(this.buildAtmosphereCard());
+    rightCol.appendChild(this.buildFreesoundCard());
     rightCol.appendChild(this.buildWhatsAppLogsCard(state));
 
     grid.append(leftCol, rightCol);
@@ -509,6 +522,122 @@ export class ApisView {
     }
 
     card.appendChild(list);
+    return card;
+  }
+
+  private buildFreesoundCard(): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+    const isConfigured = Boolean(this.freesoundConfigured);
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-soundwave'), 'Freesound API (SFX)']
+          }),
+          DomHelper.createElement('span', {
+            className: `vtt-badge ${isConfigured ? 'vtt-badge-success' : 'vtt-badge-warning'}`,
+            text: isConfigured ? 'Configurada' : 'Não configurada'
+          })
+        ]
+      })
+    );
+
+    if (!isConfigured) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted mb-2',
+          text: 'Defina FREESOUND_API_KEY no arquivo .env e reinicie o aplicativo para habilitar buscas de SFX.'
+        })
+      );
+    }
+
+    const form = DomHelper.createElement('form', { className: 'input-group input-group-sm mb-3' });
+    const queryIn = DomHelper.createElement('input', {
+      className: 'form-control',
+      attrs: {
+        type: 'text',
+        required: 'true',
+        maxlength: '120',
+        placeholder: 'Ex.: sword, tavern, thunder...'
+      }
+    });
+    queryIn.value = this.freesoundTestQuery;
+
+    const testBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold-outline',
+      attrs: { type: 'submit' },
+      text: 'Testar Busca'
+    });
+    form.append(queryIn, testBtn);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.freesoundTestQuery = queryIn.value.trim();
+      void (async () => {
+        try {
+          testBtn.disabled = true;
+          this.freesoundTestResults = await this.api.searchFreesound(this.freesoundTestQuery, 30, 5);
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(
+            error instanceof Error ? error.message : 'Erro ao testar Freesound API.',
+            'danger'
+          );
+        } finally {
+          testBtn.disabled = false;
+        }
+      })();
+    });
+
+    card.appendChild(form);
+
+    if (this.freesoundTestResults.length > 0) {
+      const audioManager = AudioManager.getInstance();
+      const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+      for (const item of this.freesoundTestResults) {
+        const previewUrl = item.previewMp3 || item.previewOgg;
+        const previewBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall flex-shrink-0',
+          attrs: { type: 'button' },
+          children: [DomHelper.icon('bi-play-fill', 'me-1'), 'Ouvir']
+        });
+        previewBtn.disabled = !previewUrl;
+        previewBtn.addEventListener('click', () => {
+          if (previewUrl) {
+            audioManager.playSfx(previewUrl, 0.8);
+          }
+        });
+
+        list.appendChild(
+          DomHelper.createElement('div', {
+            className: 'vtt-subcard p-2 px-3 d-flex align-items-center justify-content-between gap-2',
+            children: [
+              DomHelper.createElement('div', {
+                className: 'min-w-0',
+                children: [
+                  DomHelper.createElement('div', {
+                    className: 'small fw-semibold text-truncate',
+                    text: item.name
+                  }),
+                  DomHelper.createElement('div', {
+                    className: 'xsmall vtt-muted text-truncate',
+                    text: `${item.duration.toFixed(1)}s • ${item.username} • ${item.license || 'CC'}`
+                  })
+                ]
+              }),
+              previewBtn
+            ]
+          })
+        );
+      }
+      card.appendChild(list);
+    }
+
     return card;
   }
 

@@ -304,6 +304,72 @@
         <div id="quick-info-panel" class="vtt-right-scroll"></div>
       </aside>
     </div>
+
+    <!-- Barra Persistente de Áudio (Mini-Player Global) -->
+    <footer id="vtt-audio-bar" class="vtt-audio-bar" aria-label="Mini-player global de sonoplastia">
+      <div class="vtt-audio-nowplaying">
+        <i class="bi bi-music-note-beamed text-gold flex-shrink-0"></i>
+        <div class="min-w-0">
+          <div id="audio-bar-bgm-label" class="small fw-semibold text-truncate">
+            BGM: Silêncio
+          </div>
+          <div id="audio-bar-ambience-label" class="xsmall vtt-muted text-truncate">
+            Ambiente: Inativo
+          </div>
+        </div>
+      </div>
+
+      <div class="vtt-audio-controls">
+        <button
+          type="button"
+          id="audio-bar-play-btn"
+          class="btn btn-vtt-gold-outline btn-sm"
+          title="Reproduzir ou pausar trilha ativa"
+          aria-label="Reproduzir ou pausar"
+          disabled
+        >
+          <i class="bi bi-play-fill"></i>
+        </button>
+        <button
+          type="button"
+          id="audio-bar-stop-btn"
+          class="btn btn-vtt-danger-outline btn-sm"
+          title="Parar todos os canais de áudio"
+          aria-label="Parar todos os canais"
+          disabled
+        >
+          <i class="bi bi-stop-fill"></i>
+        </button>
+        <button
+          type="button"
+          id="audio-bar-mute-btn"
+          class="btn btn-vtt-outline btn-sm"
+          title="Silenciar ou reativar áudio global"
+          aria-label="Alternar mudo"
+        >
+          <i class="bi bi-volume-up-fill"></i>
+        </button>
+      </div>
+
+      <div class="vtt-audio-mixers">
+        <label class="vtt-audio-slider-group" title="Volume Geral (Master)">
+          <span class="xsmall vtt-muted">Master</span>
+          <input id="audio-vol-master" type="range" class="form-range vtt-range" min="0" max="100" value="100" />
+        </label>
+        <label class="vtt-audio-slider-group" title="Volume da Música de Fundo (BGM)">
+          <span class="xsmall vtt-muted">BGM</span>
+          <input id="audio-vol-bgm" type="range" class="form-range vtt-range" min="0" max="100" value="70" />
+        </label>
+        <label class="vtt-audio-slider-group" title="Volume da Camada de Ambiente">
+          <span class="xsmall vtt-muted">Amb.</span>
+          <input id="audio-vol-ambience" type="range" class="form-range vtt-range" min="0" max="100" value="50" />
+        </label>
+        <label class="vtt-audio-slider-group" title="Volume dos Efeitos Sonoros (SFX)">
+          <span class="xsmall vtt-muted">SFX</span>
+          <input id="audio-vol-sfx" type="range" class="form-range vtt-range" min="0" max="100" value="80" />
+        </label>
+      </div>
+    </footer>
   </div>
 
   <!-- Toast Container -->

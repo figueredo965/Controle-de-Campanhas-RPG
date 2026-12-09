@@ -845,3 +845,115 @@ body {
     pointer-events: none;
   }
 }
+
+/* Barra Global de Áudio (Mini-Player) & Soundboard VTT */
+.vtt-audio-bar {
+  background-color: var(--vtt-panel);
+  border-top: 1px solid var(--vtt-border);
+  padding: 0.45rem 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  z-index: 25;
+}
+
+.vtt-audio-nowplaying {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 180px;
+  max-width: 300px;
+  flex: 1 1 200px;
+}
+
+.vtt-audio-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.vtt-audio-mixers {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.vtt-audio-slider-group {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.vtt-range {
+  width: 72px;
+  height: 1rem;
+  accent-color: var(--vtt-gold);
+}
+
+.vtt-range::-webkit-slider-thumb {
+  background-color: var(--vtt-gold);
+}
+
+.vtt-range::-webkit-slider-runnable-track {
+  background-color: #141414;
+  border: 1px solid var(--vtt-border);
+  height: 5px;
+  border-radius: 4px;
+}
+
+.vtt-soundboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.55rem;
+}
+
+.vtt-sound-pad {
+  background-color: var(--vtt-panel-elevated);
+  border: 1px solid var(--vtt-border);
+  border-radius: 6px;
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: border-color var(--vtt-transition), background-color var(--vtt-transition);
+}
+
+.vtt-sound-pad:hover {
+  border-color: var(--vtt-gold-border);
+  background-color: var(--vtt-panel-hover);
+}
+
+.vtt-sound-pad.is-active {
+  border-color: var(--vtt-gold);
+  background-color: var(--vtt-gold-muted);
+}
+
+.vtt-sound-pad-trigger {
+  background: transparent;
+  border: 0;
+  color: var(--vtt-text);
+  padding: 0;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+
+.vtt-sound-pad-trigger:hover {
+  color: var(--vtt-gold);
+}
+
+@media (max-width: 991px) {
+  .vtt-audio-bar {
+    gap: 0.55rem;
+    padding: 0.45rem 0.65rem;
+  }
+
+  .vtt-range {
+    width: 58px;
+  }
+}

@@ -1,8 +1,13 @@
 import assert from 'assert';
+import path from 'path';
+import { config as loadDotenv } from 'dotenv';
 import { DndRulesApiService } from '../services/DndRulesApiService';
+import { FreesoundApiService } from '../services/FreesoundApiService';
 import { TranslationApiService } from '../services/TranslationApiService';
 import { UtilityApiService } from '../services/UtilityApiService';
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
+
+loadDotenv({ path: path.resolve(__dirname, '../../.env') });
 
 /**
  * Smoke test real das 4 APIs externas obrigatórias (RF08, RF09, RF10, RF11).
@@ -62,7 +67,17 @@ async function runApiSmokeTest(): Promise<void> {
   assert(sendResults[0].waMeUrl.startsWith('https://wa.me/5541999998888?text='));
   console.log(`[RF10 OK] WhatsApp (${sendResults[0].status}): ${sendResults[0].phone} | link wa.me gerado com segurança`);
 
-  console.log('=== Todas as 4 APIs validadas com sucesso! ===');
+  // 5. Áudio SFX (Opcional) - Freesound API v2
+  const freesoundApi = new FreesoundApiService(process.env.FREESOUND_API_KEY);
+  if (freesoundApi.isConfigured()) {
+    const sfxResults = await freesoundApi.searchSounds('sword', 30, 3);
+    assert(Array.isArray(sfxResults), 'FreesoundApiService: resposta inválida.');
+    console.log(`[SFX OK] Freesound API: ${sfxResults.length} efeito(s) retornado(s) para "sword"`);
+  } else {
+    console.log('[SFX SKIP] Freesound API: FREESOUND_API_KEY não configurada no .env (teste opcional ignorado).');
+  }
+
+  console.log('=== Todas as APIs validadas com sucesso! ===');
 }
 
 runApiSmokeTest().catch((error: unknown) => {

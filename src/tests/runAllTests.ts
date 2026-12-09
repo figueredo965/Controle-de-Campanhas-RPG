@@ -5,6 +5,7 @@ import { RowDataPacket } from 'mysql2/promise';
 import { DatabaseConnection } from '../database/DatabaseConnection';
 import { SchemaManager } from '../database/SchemaManager';
 import {
+  CampaignAudioTrackModel,
   CampaignModel,
   CharacterModel,
   MonsterNpcModel,
@@ -13,6 +14,7 @@ import {
   UserModel
 } from '../models/DomainModels';
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
+import { FreesoundApiService } from '../services/FreesoundApiService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
 import { DndRulesHelper } from '../shared/DndRulesHelper';
@@ -213,7 +215,32 @@ function testDomainModels(): void {
   });
   assert.strictEqual(completedSession.isScheduled(), false);
 
-  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, Session, MonsterNpc)');
+  const bgmTrack = new CampaignAudioTrackModel({
+    id: 1,
+    campaignId: 10,
+    title: 'Taverna do Dragão',
+    channel: 'bgm',
+    sourceType: 'local',
+    sourceUrl: 'C:\\Musicas\\taverna.mp3',
+    defaultVolume: 0.7,
+    authorName: null,
+    license: null,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.strictEqual(bgmTrack.isLoopingChannel(), true);
+
+  const sfxTrack = new CampaignAudioTrackModel({
+    ...bgmTrack.toDTO(),
+    id: 2,
+    channel: 'sfx',
+    sourceType: 'freesound',
+    sourceUrl: 'https://cdn.freesound.org/previews/0/1-hq.mp3',
+    authorName: 'soundguy',
+    license: 'https://creativecommons.org/licenses/by/4.0/'
+  });
+  assert.strictEqual(sfxTrack.isLoopingChannel(), false);
+
+  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, Session, MonsterNpc, CampaignAudioTrack)');
 }
 
 function testValidationSecurity(): void {
@@ -298,6 +325,67 @@ function testValidationSecurity(): void {
   assert.strictEqual(validCompletedSession.summary, 'Derrotaram o dragão jovem.');
   assert.strictEqual(validCompletedSession.applyXpToCharacters, true);
 
+  // Validação de faixas de áudio (Soundboard)
+  const validLocalAudio = validator.validateCampaignAudioTrackInput({
+    campaignId: 1,
+    title: '  Taverna\u0000 Aconchegante  ',
+    channel: 'bgm',
+    sourceType: 'local',
+    sourceUrl: 'C:\\Audios\\taverna.mp3'
+  });
+  assert.strictEqual(validLocalAudio.title, 'Taverna Aconchegante');
+  assert.strictEqual(validLocalAudio.defaultVolume, 0.7);
+
+  const validFreesoundAudio = validator.validateCampaignAudioTrackInput({
+    campaignId: 1,
+    title: 'Espada Colidindo',
+    channel: 'sfx',
+    sourceType: 'freesound',
+    sourceUrl: 'https://cdn.freesound.org/previews/123/12345-hq.mp3',
+    defaultVolume: 0.85,
+    authorName: 'blade_smith',
+    license: 'CC0'
+  });
+  assert.strictEqual(validFreesoundAudio.sourceType, 'freesound');
+  assert.strictEqual(validFreesoundAudio.defaultVolume, 0.85);
+
+  assert.throws(
+    () =>
+      validator.validateCampaignAudioTrackInput({
+        campaignId: 1,
+        title: 'Inseguro',
+        channel: 'sfx',
+        sourceType: 'freesound',
+        sourceUrl: 'http://freesound.org/insecure.mp3'
+      }),
+    ValidationError
+  );
+
+  assert.throws(
+    () =>
+      validator.validateCampaignAudioTrackInput({
+        campaignId: 1,
+        title: 'XSS Local',
+        channel: 'sfx',
+        sourceType: 'local',
+        sourceUrl: 'javascript:alert(1)'
+      }),
+    ValidationError
+  );
+
+  assert.throws(
+    () =>
+      validator.validateCampaignAudioTrackInput({
+        campaignId: 1,
+        title: 'Volume Alto',
+        channel: 'bgm',
+        sourceType: 'local',
+        sourceUrl: 'C:\\Audios\\bgm.mp3',
+        defaultVolume: 1.5
+      }),
+    ValidationError
+  );
+
   console.log('[TEST OK] Validação e sanitização estrita de entradas (RNF04)');
 }
 
@@ -351,7 +439,12 @@ async function testAuthAndWhatsAppSecurity(): Promise<void> {
   assert(!masked.apiToken.includes('confidencial'));
   assert(masked.apiToken.endsWith('9988'));
 
-  console.log('[TEST OK] AuthService (bcryptjs, sessão segura) e WhatsAppNotificationService');
+  // Freesound unconfigured check
+  const freesound = new FreesoundApiService('');
+  assert.strictEqual(freesound.isConfigured(), false);
+  await assert.rejects(() => freesound.searchSounds('sword'), /FREESOUND_API_KEY/);
+
+  console.log('[TEST OK] AuthService (bcryptjs, sessão segura), WhatsAppNotificationService e FreesoundApiService');
 }
 
 function testBuildArtifactsPresence(): void {
@@ -361,9 +454,12 @@ function testBuildArtifactsPresence(): void {
     'main/MainApplication.js',
     'main/IpcController.js',
     'main/preload.js',
+    'repositories/CampaignAudioRepository.js',
+    'services/FreesoundApiService.js',
     'renderer/index.html',
     'renderer/styles/theme.css',
     'renderer/app.js',
+    'renderer/services/AudioManager.js',
     'shared/DndRulesHelper.js',
     'shared/ipcChannels.js'
   ];
@@ -411,7 +507,7 @@ async function testDatabaseConnectivity(): Promise<void> {
       `Tipo inesperado para sessions.status: ${statusColType}`
     );
 
-    console.log('[TEST OK] Conexão MySQL remoto, 9 tabelas relacionais e coluna sessions.status');
+    console.log('[TEST OK] Conexão MySQL remoto, 10 tabelas relacionais e coluna sessions.status');
   } finally {
     await db.close();
   }

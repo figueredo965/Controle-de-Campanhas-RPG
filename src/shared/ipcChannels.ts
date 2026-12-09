@@ -79,6 +79,7 @@ export const IPC_CHANNELS = {
   API_UTILITY_COINS: 'api:utility-coins',
 
   AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
+  AUDIO_FREESOUND_STATUS: 'audio:freesound-status',
   AUDIO_SELECT_LOCAL_FILES: 'audio:select-local-files',
   AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
   AUDIO_CREATE_TRACK: 'audio:create-track',
@@ -148,6 +149,7 @@ export interface DndDesktopBridge {
     convertCoins(pp: number, gp: number, ep: number, sp: number, cp: number): Promise<IpcResult<CurrencyConversionDTO>>;
   };
   audio: {
+    getFreesoundStatus(): Promise<IpcResult<{ configured: boolean }>>;
     searchFreesound(
       query: string,
       maxDurationSec?: number,

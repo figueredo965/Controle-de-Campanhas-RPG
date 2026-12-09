@@ -277,6 +277,13 @@ export class ApiClient {
   }
 
   // Audio & Soundboard
+  public async getFreesoundStatus(): Promise<{ configured: boolean }> {
+    return this.unwrap(
+      await this.bridge.audio.getFreesoundStatus(),
+      'Falha ao verificar status da Freesound API.'
+    );
+  }
+
   public async searchFreesound(
     query: string,
     maxDurationSec?: number,

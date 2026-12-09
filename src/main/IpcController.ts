@@ -707,6 +707,11 @@ export class IpcController {
   }
 
   private registerAudioHandlers(): void {
+    this.handle(IPC_CHANNELS.AUDIO_FREESOUND_STATUS, async () => {
+      this.requireUser();
+      return { configured: this.deps.freesoundApiService.isConfigured() };
+    });
+
     this.handle(
       IPC_CHANNELS.AUDIO_SEARCH_FREESOUND,
       async (_event, query: string, maxDurationSec?: number, pageSize?: number) => {
