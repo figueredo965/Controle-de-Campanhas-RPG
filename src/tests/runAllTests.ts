@@ -481,6 +481,30 @@ function testValidationSecurity(): void {
     ValidationError
   );
 
+  const validSceneUpdate = validator.validateVttSceneUpdateInput({
+    gridType: 'HEX',
+    gridSizePx: 72,
+    snapToGrid: false,
+    fogEnabled: true,
+    fogDataJson: JSON.stringify({ allRevealed: false, ops: [] })
+  });
+  assert.strictEqual(validSceneUpdate.gridType, 'HEX');
+  assert.strictEqual(validSceneUpdate.fogEnabled, true);
+
+  assert.throws(() => validator.validateVttSceneUpdateInput({}), ValidationError);
+  assert.throws(
+    () => validator.validateVttSceneUpdateInput({ drawingsJson: '{invalido' }),
+    ValidationError
+  );
+
+  const validTokenMove = validator.validateVttTokenUpdateInput({ x: 320, y: 192, rotation: 45 });
+  assert.strictEqual(validTokenMove.x, 320);
+  assert.strictEqual(validTokenMove.rotation, 45);
+
+  assert.throws(() => validator.validateVttTokenUpdateInput({ sizeCells: 12 }), ValidationError);
+  assert.strictEqual(validator.validateVttAssetCategory('maps'), 'maps');
+  assert.throws(() => validator.validateVttAssetCategory('scripts'), ValidationError);
+
   console.log('[TEST OK] Validação e sanitização estrita de entradas (RNF04)');
 }
 
@@ -556,6 +580,7 @@ function testBuildArtifactsPresence(): void {
     'renderer/styles/theme.css',
     'renderer/app.js',
     'renderer/components/VttCanvasBoard.js',
+    'renderer/views/TabletopView.js',
     'renderer/services/AudioManager.js',
     'shared/DndRulesHelper.js',
     'shared/ipcChannels.js'
@@ -571,6 +596,18 @@ function testBuildArtifactsPresence(): void {
   assert(
     !sharedHelperJs.includes('export class DndRulesHelper'),
     'dist/shared/DndRulesHelper.js não pode estar em formato ESM (quebraria require no Main).'
+  );
+
+  const rendererHtml = fs.readFileSync(path.join(distRoot, 'renderer/index.html'), 'utf8');
+  assert(
+    rendererHtml.includes('view-tabletop') && rendererHtml.includes('konva.min.js'),
+    'dist/renderer/index.html deve conter view-tabletop e script konva.min.js.'
+  );
+
+  const boardJs = fs.readFileSync(path.join(distRoot, 'renderer/components/VttCanvasBoard.js'), 'utf8');
+  assert(
+    !boardJs.includes("from 'konva'"),
+    'VttCanvasBoard.js não deve emitir importação ESM bare de konva.'
   );
 
   console.log('[TEST OK] Artefatos compilados Main (CommonJS) + Renderer (ESM + HTML/CSS)');
@@ -604,7 +641,19 @@ async function testDatabaseConnectivity(): Promise<void> {
       `Tipo inesperado para sessions.status: ${statusColType}`
     );
 
-    console.log('[TEST OK] Conexão MySQL remoto, 12 tabelas relacionais e coluna sessions.status');
+    const vttSceneCols = await db.query<RowDataPacket>('SHOW COLUMNS FROM vtt_scenes');
+    const vttSceneColNames = vttSceneCols.map((c) => String(c.Field));
+    for (const expectedCol of ['campaign_id', 'grid_type', 'fog_data_json', 'is_active']) {
+      assert(vttSceneColNames.includes(expectedCol), `Coluna ausente em vtt_scenes: ${expectedCol}`);
+    }
+
+    const vttTokenCols = await db.query<RowDataPacket>('SHOW COLUMNS FROM vtt_tokens');
+    const vttTokenColNames = vttTokenCols.map((c) => String(c.Field));
+    for (const expectedCol of ['scene_id', 'token_type', 'size_cells', 'is_hidden']) {
+      assert(vttTokenColNames.includes(expectedCol), `Coluna ausente em vtt_tokens: ${expectedCol}`);
+    }
+
+    console.log('[TEST OK] Conexão MySQL remoto, 12 tabelas relacionais, sessions.status e schema VTT');
   } finally {
     await db.close();
   }

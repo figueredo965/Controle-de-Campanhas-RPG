@@ -224,7 +224,7 @@
 
 ---
 
-### ⏳ Sprint VTT 3 — Interface VTT (`TabletopView.ts`), Integração com Campanha e Testes
+### ✅ Sprint VTT 3 — Interface VTT (`TabletopView.ts`), Integração com Campanha e Testes (Concluída)
 
 **Objetivo:** Construir a interface completa do Tabletop inspirada no Owlbear Rodeo, integrá-la à navegação principal do aplicativo, conectar com Personagens/Bestiário existentes e validar tudo com testes automatizados.
 

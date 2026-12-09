@@ -21,6 +21,7 @@ import { OverviewView } from './views/OverviewView.js';
 import { PlayersView } from './views/PlayersView.js';
 import { SessionView } from './views/SessionView.js';
 import { LayoutPreferences, SettingsView } from './views/SettingsView.js';
+import { TabletopView } from './views/TabletopView.js';
 import { ToolsView } from './views/ToolsView.js';
 
 type NavViewKey =
@@ -29,6 +30,7 @@ type NavViewKey =
   | 'characters'
   | 'journal'
   | 'sessions'
+  | 'tabletop'
   | 'monsters'
   | 'inventory'
   | 'tools'
@@ -41,6 +43,7 @@ const VIEW_LABELS: Record<NavViewKey, string> = {
   characters: 'Personagens',
   journal: 'Diário',
   sessions: 'Sessões',
+  tabletop: 'Mesa / VTT',
   monsters: 'Monstros/NPCs',
   inventory: 'Inventário',
   tools: 'Ferramentas',
@@ -57,6 +60,7 @@ class AppController {
   private readonly authShell = DomHelper.byId<HTMLElement>('auth-shell');
   private readonly appShell = DomHelper.byId<HTMLElement>('app-shell');
   private readonly workspace = DomHelper.byId<HTMLElement>('vtt-workspace');
+  private readonly mainArea = DomHelper.byId<HTMLElement>('vtt-main-area');
   private readonly toggleLeftBtn = DomHelper.byId<HTMLButtonElement>('toggle-left-panel-btn');
   private readonly toggleRightBtn = DomHelper.byId<HTMLButtonElement>('toggle-right-panel-btn');
   private readonly closeRightBtn = DomHelper.byId<HTMLButtonElement>('close-right-panel-btn');
@@ -93,6 +97,7 @@ class AppController {
   private readonly characterView: CharacterView;
   private readonly journalView: JournalView;
   private readonly sessionView: SessionView;
+  private readonly tabletopView: TabletopView;
   private readonly monsterView: MonsterView;
   private readonly inventoryView: InventoryView;
   private readonly toolsView: ToolsView;
@@ -148,6 +153,7 @@ class AppController {
     this.characterView = new CharacterView(this.api, openCharacterInventory, refreshAll);
     this.journalView = new JournalView(navigate);
     this.sessionView = new SessionView(this.api, refreshAll);
+    this.tabletopView = new TabletopView(this.api);
     this.monsterView = new MonsterView(this.api);
     this.inventoryView = new InventoryView(this.api, refreshAll);
     this.toolsView = new ToolsView(this.api);
@@ -345,6 +351,8 @@ class AppController {
   }
 
   private showAuthShell(): void {
+    this.tabletopView.setActive(false);
+    this.mainArea.classList.remove('is-tabletop-mode');
     this.currentUser = null;
     this.campaigns = [];
     this.players = [];
@@ -566,12 +574,18 @@ class AppController {
       characters: 'view-characters',
       journal: 'view-journal',
       sessions: 'view-sessions',
+      tabletop: 'view-tabletop',
       monsters: 'view-monsters',
       inventory: 'view-inventory',
       tools: 'view-tools',
       apis: 'view-apis',
       settings: 'view-settings'
     };
+
+    if (view !== 'tabletop') {
+      this.tabletopView.setActive(false);
+    }
+    this.mainArea.classList.toggle('is-tabletop-mode', view === 'tabletop');
 
     for (const [key, id] of Object.entries(viewIds)) {
       DomHelper.byId<HTMLElement>(id).classList.toggle('d-none', key !== view);
@@ -637,6 +651,16 @@ class AppController {
           activeCampaignId: this.activeCampaignId,
           activeCampaignName,
           activeCampaignNextSession: activeCampaign?.nextSessionAt ?? null
+        });
+        break;
+
+      case 'tabletop':
+        await this.tabletopView.render({
+          currentUser: this.currentUser,
+          activeCampaignId: this.activeCampaignId,
+          activeCampaignName,
+          characters: this.campaignCharacters,
+          players: this.players
         });
         break;
 
