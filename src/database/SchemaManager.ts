@@ -8,7 +8,7 @@ interface TableDefinition {
 
 /**
  * Responsible for idempotent initialization of the normalized relational MySQL schema.
- * Creates 9 InnoDB tables with foreign keys and indexes.
+ * Creates 10 InnoDB tables with foreign keys and indexes.
  */
 export class SchemaManager {
   private readonly db: DatabaseConnection;
@@ -233,6 +233,28 @@ export class SchemaManager {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `,
     },
+    {
+      name: 'campaign_audio_tracks',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS campaign_audio_tracks (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          title VARCHAR(150) NOT NULL,
+          channel ENUM('bgm', 'ambience', 'sfx') NOT NULL DEFAULT 'bgm',
+          source_type ENUM('local', 'freesound') NOT NULL DEFAULT 'local',
+          source_url TEXT NOT NULL,
+          default_volume DECIMAL(3, 2) NOT NULL DEFAULT 0.70,
+          author_name VARCHAR(120) NULL,
+          license VARCHAR(255) NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_campaign_audio_tracks_campaign_id (campaign_id),
+          CONSTRAINT fk_audio_tracks_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
   ];
 
   constructor(db: DatabaseConnection = DatabaseConnection.getInstance()) {
@@ -244,7 +266,7 @@ export class SchemaManager {
   }
 
   /**
-   * Creates all 9 relational tables in dependency order if they do not already exist,
+   * Creates all 10 relational tables in dependency order if they do not already exist,
    * and applies idempotent column migrations for existing schemas.
    */
   public async initializeSchema(): Promise<void> {

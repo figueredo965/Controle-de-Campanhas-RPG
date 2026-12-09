@@ -1,4 +1,7 @@
 import {
+  AudioChannel,
+  AudioSourceType,
+  CampaignAudioTrackInput,
   CampaignInput,
   CampaignStatus,
   CharacterInput,
@@ -13,6 +16,9 @@ import {
   UserRole
 } from '../shared/types';
 import { AbilityScoreSet } from '../models/DomainModels';
+
+const VALID_AUDIO_CHANNELS: readonly AudioChannel[] = ['bgm', 'ambience', 'sfx'];
+const VALID_AUDIO_SOURCE_TYPES: readonly AudioSourceType[] = ['local', 'freesound'];
 
 const VALID_CAMPAIGN_STATUSES: readonly CampaignStatus[] = [
   'PLANEJAMENTO',
@@ -109,6 +115,12 @@ export class ValidationService {
 
   public static validateLoginInput(input: LoginInput): LoginInput {
     return ValidationService.sharedInstance.validateLoginInput(input);
+  }
+
+  public static validateCampaignAudioTrackInput(
+    input: CampaignAudioTrackInput
+  ): CampaignAudioTrackInput {
+    return ValidationService.sharedInstance.validateCampaignAudioTrackInput(input);
   }
 
   public sanitizeText(
@@ -363,6 +375,73 @@ export class ValidationService {
     return {
       identifier,
       password: input.password
+    };
+  }
+
+  public validateCampaignAudioTrackInput(
+    input: CampaignAudioTrackInput
+  ): CampaignAudioTrackInput {
+    this.assertObject(input, 'Dados da faixa de áudio');
+
+    const campaignId = this.validateIntRange(
+      input.campaignId,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      'ID da campanha'
+    );
+    const title = this.sanitizeText(input.title, 150, 'Título da faixa', false);
+    if (title.length < 2) {
+      throw new ValidationError('Título da faixa deve ter pelo menos 2 caracteres.');
+    }
+
+    const channel = this.validateEnum(input.channel, VALID_AUDIO_CHANNELS, 'Canal de áudio');
+    const sourceType = this.validateEnum(
+      input.sourceType,
+      VALID_AUDIO_SOURCE_TYPES,
+      'Origem do áudio'
+    );
+    const sourceUrl = this.sanitizeText(input.sourceUrl, 2000, 'URL/Caminho do áudio', false);
+
+    if (sourceType === 'freesound') {
+      let parsed: URL;
+      try {
+        parsed = new URL(sourceUrl);
+      } catch {
+        throw new ValidationError('URL do Freesound inválida.');
+      }
+      if (parsed.protocol !== 'https:') {
+        throw new ValidationError('URL do Freesound deve utilizar o protocolo seguro https://.');
+      }
+    } else {
+      const lower = sourceUrl.toLowerCase();
+      if (
+        lower.startsWith('javascript:') ||
+        lower.startsWith('data:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('http://') ||
+        lower.startsWith('https://')
+      ) {
+        throw new ValidationError('Caminho de áudio local inválido.');
+      }
+    }
+
+    const defaultVolume =
+      input.defaultVolume === undefined || input.defaultVolume === null
+        ? 0.7
+        : this.validateFloatRange(input.defaultVolume, 0, 1, 'Volume padrão');
+
+    const rawAuthor = this.sanitizeText(input.authorName ?? '', 120, 'Autor do áudio', true);
+    const rawLicense = this.sanitizeText(input.license ?? '', 255, 'Licença do áudio', true);
+
+    return {
+      campaignId,
+      title,
+      channel,
+      sourceType,
+      sourceUrl,
+      defaultVolume,
+      authorName: rawAuthor ? rawAuthor : null,
+      license: rawLicense ? rawLicense : null
     };
   }
 

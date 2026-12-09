@@ -1,5 +1,8 @@
 import { DndRulesHelper } from '../shared/DndRulesHelper';
 import {
+  AudioChannel,
+  AudioSourceType,
+  CampaignAudioTrackDTO,
   CampaignDTO,
   CampaignStatus,
   CharacterDTO,
@@ -719,6 +722,94 @@ export class MonsterNpcModel extends CreatureStatsModel {
       charisma: this.charisma,
       actionsSummary: this._actionsSummary,
       notes: this._notes,
+      createdAt: this._createdAt
+    };
+  }
+}
+
+/**
+ * Modelo de domínio para faixas de áudio e efeitos sonoros do Soundboard da campanha.
+ */
+export class CampaignAudioTrackModel {
+  private readonly _id: number;
+  private readonly _campaignId: number;
+  private readonly _title: string;
+  private readonly _channel: AudioChannel;
+  private readonly _sourceType: AudioSourceType;
+  private readonly _sourceUrl: string;
+  private readonly _defaultVolume: number;
+  private readonly _authorName: string | null;
+  private readonly _license: string | null;
+  private readonly _createdAt: string;
+
+  public constructor(data: CampaignAudioTrackDTO) {
+    this._id = data.id;
+    this._campaignId = data.campaignId;
+    this._title = data.title;
+    this._channel = data.channel;
+    this._sourceType = data.sourceType;
+    this._sourceUrl = data.sourceUrl;
+    this._defaultVolume = data.defaultVolume;
+    this._authorName = data.authorName ?? null;
+    this._license = data.license ?? null;
+    this._createdAt = data.createdAt;
+  }
+
+  public get id(): number {
+    return this._id;
+  }
+
+  public get campaignId(): number {
+    return this._campaignId;
+  }
+
+  public get title(): string {
+    return this._title;
+  }
+
+  public get channel(): AudioChannel {
+    return this._channel;
+  }
+
+  public get sourceType(): AudioSourceType {
+    return this._sourceType;
+  }
+
+  public get sourceUrl(): string {
+    return this._sourceUrl;
+  }
+
+  public get defaultVolume(): number {
+    return this._defaultVolume;
+  }
+
+  public get authorName(): string | null {
+    return this._authorName;
+  }
+
+  public get license(): string | null {
+    return this._license;
+  }
+
+  public get createdAt(): string {
+    return this._createdAt;
+  }
+
+  public isLoopingChannel(): boolean {
+    return this._channel === 'bgm' || this._channel === 'ambience';
+  }
+
+  public toDTO(): CampaignAudioTrackDTO {
+    return {
+      id: this._id,
+      campaignId: this._campaignId,
+      title: this._title,
+      channel: this._channel,
+      sourceType: this._sourceType,
+      sourceUrl: this._sourceUrl,
+      defaultVolume: this._defaultVolume,
+      authorName: this._authorName,
+      license: this._license,
       createdAt: this._createdAt
     };
   }

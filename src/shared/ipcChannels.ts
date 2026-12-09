@@ -1,6 +1,8 @@
 import {
   AdventureAtmosphereDTO,
   AuthSession,
+  CampaignAudioTrackDTO,
+  CampaignAudioTrackInput,
   CampaignDTO,
   CampaignInput,
   CampaignPlayerDTO,
@@ -9,9 +11,11 @@ import {
   CurrencyConversionDTO,
   DndApiSearchResult,
   DndSearchCategory,
+  FreesoundResultDTO,
   InventoryItemDTO,
   InventoryItemInput,
   IpcResult,
+  LocalAudioFileSelection,
   LoginInput,
   MonsterNpcDTO,
   MonsterNpcInput,
@@ -73,6 +77,13 @@ export const IPC_CHANNELS = {
   API_WHATSAPP_LOGS: 'api:whatsapp-logs',
   API_UTILITY_ATMOSPHERE: 'api:utility-atmosphere',
   API_UTILITY_COINS: 'api:utility-coins',
+
+  AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
+  AUDIO_SELECT_LOCAL_FILES: 'audio:select-local-files',
+  AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
+  AUDIO_CREATE_TRACK: 'audio:create-track',
+  AUDIO_DELETE_TRACK: 'audio:delete-track',
+
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 } as const;
 
@@ -135,6 +146,17 @@ export interface DndDesktopBridge {
     listWhatsAppLogs(campaignId: number): Promise<IpcResult<NotificationLogDTO[]>>;
     getAtmosphere(cityName: string): Promise<IpcResult<AdventureAtmosphereDTO>>;
     convertCoins(pp: number, gp: number, ep: number, sp: number, cp: number): Promise<IpcResult<CurrencyConversionDTO>>;
+  };
+  audio: {
+    searchFreesound(
+      query: string,
+      maxDurationSec?: number,
+      pageSize?: number
+    ): Promise<IpcResult<FreesoundResultDTO[]>>;
+    selectLocalFiles(): Promise<IpcResult<LocalAudioFileSelection[]>>;
+    listByCampaign(campaignId: number): Promise<IpcResult<CampaignAudioTrackDTO[]>>;
+    createTrack(input: CampaignAudioTrackInput): Promise<IpcResult<CampaignAudioTrackDTO>>;
+    deleteTrack(id: number): Promise<IpcResult>;
   };
   system: {
     openExternalWhatsApp(url: string): Promise<IpcResult>;

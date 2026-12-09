@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { DatabaseConnection } from '../database/DatabaseConnection';
 import { SchemaManager } from '../database/SchemaManager';
+import { CampaignAudioRepository } from '../repositories/CampaignAudioRepository';
 import { CampaignRepository } from '../repositories/CampaignRepository';
 import { CharacterRepository } from '../repositories/CharacterRepository';
 import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
@@ -13,6 +14,7 @@ import { SessionRepository } from '../repositories/SessionRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { AuthService } from '../services/AuthService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
+import { FreesoundApiService } from '../services/FreesoundApiService';
 import { TranslationApiService } from '../services/TranslationApiService';
 import { UtilityApiService } from '../services/UtilityApiService';
 import { ValidationService } from '../services/ValidationService';
@@ -85,6 +87,7 @@ export class MainApplication {
     const sessionRepository = new SessionRepository(db);
     const monsterNpcRepository = new MonsterNpcRepository(db);
     const notificationLogRepository = new NotificationLogRepository(db);
+    const campaignAudioRepository = new CampaignAudioRepository(db);
 
     const validationService = new ValidationService();
     const authService = new AuthService(userRepository, validationService);
@@ -92,6 +95,7 @@ export class MainApplication {
     const translationApiService = new TranslationApiService();
     const whatsAppNotificationService = new WhatsAppNotificationService();
     const utilityApiService = new UtilityApiService();
+    const freesoundApiService = new FreesoundApiService(process.env.FREESOUND_API_KEY);
 
     this.ipcController = new IpcController({
       authService,
@@ -102,10 +106,12 @@ export class MainApplication {
       sessionRepository,
       monsterNpcRepository,
       notificationLogRepository,
+      campaignAudioRepository,
       dndRulesApiService,
       translationApiService,
       whatsAppNotificationService,
-      utilityApiService
+      utilityApiService,
+      freesoundApiService
     });
 
     this.ipcController.registerHandlers();

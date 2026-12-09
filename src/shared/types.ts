@@ -285,3 +285,46 @@ export interface CurrencyConversionDTO {
   totalCopper: number;
   totalGold: number;
 }
+
+export type AudioChannel = 'bgm' | 'ambience' | 'sfx';
+export type AudioSourceType = 'local' | 'freesound';
+
+export interface CampaignAudioTrackDTO {
+  id: number;
+  campaignId: number;
+  title: string;
+  channel: AudioChannel;
+  sourceType: AudioSourceType;
+  sourceUrl: string;
+  defaultVolume: number;
+  authorName?: string | null;
+  license?: string | null;
+  createdAt: string;
+}
+
+export interface CampaignAudioTrackInput {
+  campaignId: number;
+  title: string;
+  channel: AudioChannel;
+  sourceType: AudioSourceType;
+  sourceUrl: string;
+  defaultVolume?: number;
+  authorName?: string | null;
+  license?: string | null;
+}
+
+export interface FreesoundResultDTO {
+  id: number;
+  name: string;
+  duration: number;
+  tags: string[];
+  previewMp3: string;
+  previewOgg: string;
+  license: string;
+  username: string;
+}
+
+export interface LocalAudioFileSelection {
+  title: string;
+  filePath: string;
+}

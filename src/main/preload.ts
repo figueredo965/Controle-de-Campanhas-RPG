@@ -5,6 +5,7 @@ import type {
   SendWhatsAppReminderPayload
 } from '../shared/ipcChannels';
 import type {
+  CampaignAudioTrackInput,
   CampaignInput,
   CharacterInput,
   DndSearchCategory,
@@ -68,6 +69,13 @@ const CHANNELS: typeof IPC_CHANNELS = {
   API_WHATSAPP_LOGS: 'api:whatsapp-logs',
   API_UTILITY_ATMOSPHERE: 'api:utility-atmosphere',
   API_UTILITY_COINS: 'api:utility-coins',
+
+  AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
+  AUDIO_SELECT_LOCAL_FILES: 'audio:select-local-files',
+  AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
+  AUDIO_CREATE_TRACK: 'audio:create-track',
+  AUDIO_DELETE_TRACK: 'audio:delete-track',
+
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 };
 
@@ -136,6 +144,15 @@ const dndDesktopBridge: DndDesktopBridge = {
     getAtmosphere: (cityName: string) => invoke(CHANNELS.API_UTILITY_ATMOSPHERE, cityName),
     convertCoins: (pp: number, gp: number, ep: number, sp: number, cp: number) =>
       invoke(CHANNELS.API_UTILITY_COINS, pp, gp, ep, sp, cp)
+  },
+  audio: {
+    searchFreesound: (query: string, maxDurationSec?: number, pageSize?: number) =>
+      invoke(CHANNELS.AUDIO_SEARCH_FREESOUND, query, maxDurationSec, pageSize),
+    selectLocalFiles: () => invoke(CHANNELS.AUDIO_SELECT_LOCAL_FILES),
+    listByCampaign: (campaignId: number) => invoke(CHANNELS.AUDIO_LIST_BY_CAMPAIGN, campaignId),
+    createTrack: (input: CampaignAudioTrackInput) =>
+      invoke(CHANNELS.AUDIO_CREATE_TRACK, input),
+    deleteTrack: (id: number) => invoke(CHANNELS.AUDIO_DELETE_TRACK, id)
   },
   system: {
     openExternalWhatsApp: (url: string) => invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url)

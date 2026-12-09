@@ -1,4 +1,6 @@
-import { ipcMain, IpcMainInvokeEvent, shell } from 'electron';
+import path from 'path';
+import { BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent, OpenDialogOptions, shell } from 'electron';
+import { CampaignAudioRepository } from '../repositories/CampaignAudioRepository';
 import { CampaignRepository } from '../repositories/CampaignRepository';
 import { CharacterRepository } from '../repositories/CharacterRepository';
 import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
@@ -7,12 +9,14 @@ import { PlayerRepository } from '../repositories/PlayerRepository';
 import { SessionRepository } from '../repositories/SessionRepository';
 import { AuthError, AuthService } from '../services/AuthService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
+import { FreesoundApiService } from '../services/FreesoundApiService';
 import { TranslationApiService } from '../services/TranslationApiService';
 import { UtilityApiService } from '../services/UtilityApiService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
 import { IPC_CHANNELS, SendWhatsAppReminderPayload } from '../shared/ipcChannels';
 import {
+  CampaignAudioTrackInput,
   CampaignDTO,
   CampaignInput,
   CharacterDTO,
@@ -20,6 +24,7 @@ import {
   DndSearchCategory,
   InventoryItemInput,
   IpcResult,
+  LocalAudioFileSelection,
   LoginInput,
   MonsterNpcInput,
   PlayerInput,
@@ -39,10 +44,12 @@ export interface IpcControllerDependencies {
   sessionRepository: SessionRepository;
   monsterNpcRepository: MonsterNpcRepository;
   notificationLogRepository: NotificationLogRepository;
+  campaignAudioRepository: CampaignAudioRepository;
   dndRulesApiService: DndRulesApiService;
   translationApiService: TranslationApiService;
   whatsAppNotificationService: WhatsAppNotificationService;
   utilityApiService: UtilityApiService;
+  freesoundApiService: FreesoundApiService;
 }
 
 /**
@@ -70,6 +77,7 @@ export class IpcController {
     this.registerSessionHandlers();
     this.registerMonsterHandlers();
     this.registerApiHandlers();
+    this.registerAudioHandlers();
     this.registerSystemHandlers();
   }
 
@@ -698,6 +706,95 @@ export class IpcController {
     );
   }
 
+  private registerAudioHandlers(): void {
+    this.handle(
+      IPC_CHANNELS.AUDIO_SEARCH_FREESOUND,
+      async (_event, query: string, maxDurationSec?: number, pageSize?: number) => {
+        this.requireUser();
+        const safeQuery = this.deps.validationService.sanitizeText(
+          query,
+          120,
+          'Termo de busca de áudio',
+          true
+        );
+        const safeDuration =
+          maxDurationSec === undefined
+            ? 30
+            : this.deps.validationService.validateIntRange(
+                maxDurationSec,
+                1,
+                300,
+                'Duração máxima (segundos)'
+              );
+        const safePageSize =
+          pageSize === undefined
+            ? 15
+            : this.deps.validationService.validateIntRange(pageSize, 1, 30, 'Limite de resultados');
+
+        return this.deps.freesoundApiService.searchSounds(safeQuery, safeDuration, safePageSize);
+      }
+    );
+
+    this.handle(
+      IPC_CHANNELS.AUDIO_SELECT_LOCAL_FILES,
+      async (): Promise<LocalAudioFileSelection[]> => {
+        this.requireDm();
+
+        const dialogOptions: OpenDialogOptions = {
+          title: 'Selecionar arquivos de áudio da campanha',
+          filters: [{ name: 'Áudio', extensions: ['mp3', 'ogg', 'wav', 'm4a'] }],
+          properties: ['openFile', 'multiSelections']
+        };
+
+        const focusedWindow = BrowserWindow.getFocusedWindow();
+        const result = focusedWindow
+          ? await dialog.showOpenDialog(focusedWindow, dialogOptions)
+          : await dialog.showOpenDialog(dialogOptions);
+
+        if (result.canceled || result.filePaths.length === 0) {
+          return [];
+        }
+
+        return result.filePaths.map((filePath) => ({
+          title: path.basename(filePath, path.extname(filePath)) || 'Faixa Local',
+          filePath
+        }));
+      }
+    );
+
+    this.handle(IPC_CHANNELS.AUDIO_LIST_BY_CAMPAIGN, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.campaignAudioRepository.findByCampaignId(safeCampaignId);
+    });
+
+    this.handle(
+      IPC_CHANNELS.AUDIO_CREATE_TRACK,
+      async (_event, input: CampaignAudioTrackInput) => {
+        const user = this.requireDm();
+        const validated = this.deps.validationService.validateCampaignAudioTrackInput(input);
+        await this.requireCampaignOwner(validated.campaignId, user.id);
+        return this.deps.campaignAudioRepository.create(validated);
+      }
+    );
+
+    this.handle(IPC_CHANNELS.AUDIO_DELETE_TRACK, async (_event, id: number) => {
+      const user = this.requireDm();
+      const trackId = this.validatePositiveId(id, 'ID da faixa de áudio');
+      const existing = await this.deps.campaignAudioRepository.findById(trackId);
+      if (!existing) {
+        throw new Error('Faixa de áudio não encontrada.');
+      }
+      await this.requireCampaignOwner(existing.campaignId, user.id);
+
+      const deleted = await this.deps.campaignAudioRepository.delete(trackId);
+      if (!deleted) {
+        throw new Error('Faixa de áudio não encontrada para exclusão.');
+      }
+    });
+  }
+
   private registerSystemHandlers(): void {
     this.handle(IPC_CHANNELS.SYSTEM_OPEN_EXTERNAL, async (_event, rawUrl: string) => {
       this.requireUser();
@@ -842,7 +939,11 @@ export class IpcController {
     }
     if (error instanceof Error) {
       let message = error.message;
-      const secrets = [process.env.DB_PASSWORD, process.env.WHATSAPP_API_TOKEN];
+      const secrets = [
+        process.env.DB_PASSWORD,
+        process.env.WHATSAPP_API_TOKEN,
+        process.env.FREESOUND_API_KEY
+      ];
       for (const secret of secrets) {
         if (secret && secret.length >= 4) {
           message = message.split(secret).join('***');
