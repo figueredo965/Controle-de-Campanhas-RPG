@@ -2,6 +2,8 @@ import type { DndDesktopBridge, SendWhatsAppReminderPayload } from '../../shared
 import type {
   AdventureAtmosphereDTO,
   AuthSession,
+  CampaignAudioTrackDTO,
+  CampaignAudioTrackInput,
   CampaignDTO,
   CampaignInput,
   CampaignPlayerDTO,
@@ -10,9 +12,11 @@ import type {
   CurrencyConversionDTO,
   DndApiSearchResult,
   DndSearchCategory,
+  FreesoundResultDTO,
   InventoryItemDTO,
   InventoryItemInput,
   IpcResult,
+  LocalAudioFileSelection,
   LoginInput,
   MonsterNpcDTO,
   MonsterNpcInput,
@@ -270,5 +274,45 @@ export class ApiClient {
 
   public async openExternalWhatsApp(url: string): Promise<void> {
     this.unwrap(await this.bridge.system.openExternalWhatsApp(url), 'Falha ao abrir link wa.me.');
+  }
+
+  // Audio & Soundboard
+  public async searchFreesound(
+    query: string,
+    maxDurationSec?: number,
+    pageSize?: number
+  ): Promise<FreesoundResultDTO[]> {
+    return this.unwrap(
+      await this.bridge.audio.searchFreesound(query, maxDurationSec, pageSize),
+      'Falha ao buscar efeitos sonoros no Freesound.'
+    );
+  }
+
+  public async selectLocalAudioFiles(): Promise<LocalAudioFileSelection[]> {
+    return this.unwrap(
+      await this.bridge.audio.selectLocalFiles(),
+      'Falha ao selecionar arquivos de áudio locais.'
+    );
+  }
+
+  public async listAudioTracksByCampaign(campaignId: number): Promise<CampaignAudioTrackDTO[]> {
+    return this.unwrap(
+      await this.bridge.audio.listByCampaign(campaignId),
+      'Falha ao listar faixas de áudio da campanha.'
+    );
+  }
+
+  public async createAudioTrack(input: CampaignAudioTrackInput): Promise<CampaignAudioTrackDTO> {
+    return this.unwrap(
+      await this.bridge.audio.createTrack(input),
+      'Falha ao salvar faixa de áudio na campanha.'
+    );
+  }
+
+  public async deleteAudioTrack(id: number): Promise<void> {
+    this.unwrap(
+      await this.bridge.audio.deleteTrack(id),
+      'Falha ao remover faixa de áudio da campanha.'
+    );
   }
 }

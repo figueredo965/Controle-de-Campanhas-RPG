@@ -9,6 +9,7 @@ import type {
 } from '../shared/types';
 import { QuickInfoPanel } from './components/QuickInfoPanel.js';
 import { ApiClient } from './services/ApiClient.js';
+import { AudioManager } from './services/AudioManager.js';
 import { DomHelper } from './utils/DomHelper.js';
 import { ApisView } from './views/ApisView.js';
 import { AuthView } from './views/AuthView.js';
@@ -52,6 +53,7 @@ const VIEW_LABELS: Record<NavViewKey, string> = {
  */
 class AppController {
   private readonly api = new ApiClient();
+  private readonly audioManager = AudioManager.getInstance();
   private readonly authShell = DomHelper.byId<HTMLElement>('auth-shell');
   private readonly appShell = DomHelper.byId<HTMLElement>('app-shell');
   private readonly workspace = DomHelper.byId<HTMLElement>('vtt-workspace');
@@ -584,6 +586,7 @@ class AppController {
   }
 
   private async handleLogout(): Promise<void> {
+    this.audioManager.stopAll();
     try {
       await this.api.logout();
       DomHelper.showToast('Sessão encerrada.', 'info');
