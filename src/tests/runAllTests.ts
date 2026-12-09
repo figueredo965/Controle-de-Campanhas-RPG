@@ -11,7 +11,9 @@ import {
   MonsterNpcModel,
   PlayerModel,
   SessionModel,
-  UserModel
+  UserModel,
+  VttSceneModel,
+  VttTokenModel
 } from '../models/DomainModels';
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
@@ -240,7 +242,45 @@ function testDomainModels(): void {
   });
   assert.strictEqual(sfxTrack.isLoopingChannel(), false);
 
-  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, Session, MonsterNpc, CampaignAudioTrack)');
+  const vttScene = new VttSceneModel({
+    id: 1,
+    campaignId: 10,
+    name: 'Taverna do Javali',
+    mapImagePath: 'C:\\Users\\DM\\vtt-assets\\maps\\taverna-1234abcd.png',
+    mapWidth: 1920,
+    mapHeight: 1080,
+    gridType: 'SQUARE',
+    gridSizePx: 64,
+    gridColor: '#C5A15A',
+    gridOpacity: 0.35,
+    snapToGrid: true,
+    cellDistanceFt: 5,
+    fogEnabled: false,
+    fogDataJson: null,
+    drawingsJson: null,
+    isActive: true
+  });
+  assert.strictEqual(vttScene.hasGrid(), true);
+
+  const vttToken = new VttTokenModel({
+    id: 2,
+    sceneId: 1,
+    name: 'Thorin',
+    tokenType: 'CHARACTER',
+    referenceId: 2,
+    imagePath: null,
+    x: 192,
+    y: 256,
+    sizeCells: 1,
+    rotation: 0,
+    ringColor: '#C5A15A',
+    isHidden: false,
+    hpCurrent: 44,
+    hpMax: 44
+  });
+  assert.strictEqual(vttToken.isCharacterToken(), true);
+
+  console.log('[TEST OK] Modelos de domínio POO (User, Campaign, Player, Character, Session, MonsterNpc, CampaignAudioTrack, VTT)');
 }
 
 function testValidationSecurity(): void {
@@ -386,6 +426,61 @@ function testValidationSecurity(): void {
     ValidationError
   );
 
+  // Validação VTT (cenas, tokens, cores hex, prevenção de path traversal)
+  const validScene = validator.validateVttSceneInput({
+    campaignId: 1,
+    name: '  Caverna dos Goblins  ',
+    mapImagePath: 'C:\\AppData\\vtt-assets\\maps\\caverna.webp',
+    gridColor: '#c5a15a'
+  });
+  assert.strictEqual(validScene.name, 'Caverna dos Goblins');
+  assert.strictEqual(validScene.gridColor, '#C5A15A');
+  assert.strictEqual(validScene.gridSizePx, 64);
+
+  assert.throws(
+    () =>
+      validator.validateVttSceneInput({
+        campaignId: 1,
+        name: 'Cena Inválida',
+        mapImagePath: '..\\..\\Windows\\System32\\evil.png'
+      }),
+    ValidationError
+  );
+
+  assert.throws(
+    () =>
+      validator.validateVttSceneInput({
+        campaignId: 1,
+        name: 'Cor Inválida',
+        gridColor: 'red'
+      }),
+    ValidationError
+  );
+
+  const validToken = validator.validateVttTokenInput({
+    sceneId: 1,
+    name: 'Goblin Arqueiro',
+    tokenType: 'MONSTER',
+    referenceId: 7,
+    x: 256,
+    y: 128,
+    sizeCells: 1,
+    ringColor: '#a83232',
+    hpCurrent: 7,
+    hpMax: 7
+  });
+  assert.strictEqual(validToken.ringColor, '#A83232');
+
+  assert.throws(
+    () =>
+      validator.validateVttTokenInput({
+        sceneId: 1,
+        name: 'Token Inseguro',
+        imagePath: 'javascript:alert(1).png'
+      }),
+    ValidationError
+  );
+
   console.log('[TEST OK] Validação e sanitização estrita de entradas (RNF04)');
 }
 
@@ -455,6 +550,7 @@ function testBuildArtifactsPresence(): void {
     'main/IpcController.js',
     'main/preload.js',
     'repositories/CampaignAudioRepository.js',
+    'repositories/VttRepository.js',
     'services/FreesoundApiService.js',
     'renderer/index.html',
     'renderer/styles/theme.css',
@@ -507,7 +603,7 @@ async function testDatabaseConnectivity(): Promise<void> {
       `Tipo inesperado para sessions.status: ${statusColType}`
     );
 
-    console.log('[TEST OK] Conexão MySQL remoto, 10 tabelas relacionais e coluna sessions.status');
+    console.log('[TEST OK] Conexão MySQL remoto, 12 tabelas relacionais e coluna sessions.status');
   } finally {
     await db.close();
   }

@@ -328,3 +328,100 @@ export interface LocalAudioFileSelection {
   title: string;
   filePath: string;
 }
+
+export type VttGridType = 'SQUARE' | 'HEX' | 'NONE';
+export type VttTokenType = 'CHARACTER' | 'MONSTER' | 'NPC' | 'PROP';
+export type VttToolMode =
+  | 'SELECT'
+  | 'PAN'
+  | 'RULER'
+  | 'DRAW'
+  | 'AREA'
+  | 'FOG_REVEAL'
+  | 'FOG_HIDE'
+  | 'PING';
+export type VttAssetCategory = 'maps' | 'tokens';
+
+export interface VttSceneDTO {
+  id: number;
+  campaignId: number;
+  name: string;
+  mapImagePath: string | null;
+  mapWidth: number;
+  mapHeight: number;
+  gridType: VttGridType;
+  gridSizePx: number;
+  gridColor: string;
+  gridOpacity: number;
+  snapToGrid: boolean;
+  cellDistanceFt: number;
+  fogEnabled: boolean;
+  fogDataJson: string | null;
+  drawingsJson: string | null;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface VttSceneInput {
+  campaignId: number;
+  name: string;
+  mapImagePath?: string | null;
+  mapWidth?: number;
+  mapHeight?: number;
+  gridType?: VttGridType;
+  gridSizePx?: number;
+  gridColor?: string;
+  gridOpacity?: number;
+  snapToGrid?: boolean;
+  cellDistanceFt?: number;
+  fogEnabled?: boolean;
+  fogDataJson?: string | null;
+  drawingsJson?: string | null;
+  isActive?: boolean;
+}
+
+export type VttSceneUpdateInput = Partial<Omit<VttSceneInput, 'campaignId'>>;
+
+export interface VttTokenDTO {
+  id: number;
+  sceneId: number;
+  name: string;
+  tokenType: VttTokenType;
+  referenceId: number | null;
+  imagePath: string | null;
+  x: number;
+  y: number;
+  sizeCells: number;
+  rotation: number;
+  ringColor: string;
+  isHidden: boolean;
+  hpCurrent: number | null;
+  hpMax: number | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface VttTokenInput {
+  sceneId: number;
+  name: string;
+  tokenType?: VttTokenType;
+  referenceId?: number | null;
+  imagePath?: string | null;
+  x?: number;
+  y?: number;
+  sizeCells?: number;
+  rotation?: number;
+  ringColor?: string;
+  isHidden?: boolean;
+  hpCurrent?: number | null;
+  hpMax?: number | null;
+}
+
+export type VttTokenUpdateInput = Partial<Omit<VttTokenInput, 'sceneId'>>;
+
+export interface VttAssetImportResult {
+  category: VttAssetCategory;
+  fileName: string;
+  storedPath: string;
+}

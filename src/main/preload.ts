@@ -16,6 +16,11 @@ import type {
   PlayerInput,
   RegisterInput,
   SessionInput,
+  VttAssetCategory,
+  VttSceneInput,
+  VttSceneUpdateInput,
+  VttTokenInput,
+  VttTokenUpdateInput,
   WhatsAppConfig
 } from '../shared/types';
 
@@ -76,6 +81,17 @@ const CHANNELS: typeof IPC_CHANNELS = {
   AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
   AUDIO_CREATE_TRACK: 'audio:create-track',
   AUDIO_DELETE_TRACK: 'audio:delete-track',
+
+  VTT_LIST_SCENES: 'vtt:list-scenes',
+  VTT_CREATE_SCENE: 'vtt:create-scene',
+  VTT_UPDATE_SCENE: 'vtt:update-scene',
+  VTT_DELETE_SCENE: 'vtt:delete-scene',
+  VTT_SET_ACTIVE_SCENE: 'vtt:set-active-scene',
+  VTT_LIST_TOKENS: 'vtt:list-tokens',
+  VTT_CREATE_TOKEN: 'vtt:create-token',
+  VTT_UPDATE_TOKEN: 'vtt:update-token',
+  VTT_DELETE_TOKEN: 'vtt:delete-token',
+  VTT_IMPORT_IMAGE_ASSET: 'vtt:import-image-asset',
 
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 };
@@ -155,6 +171,22 @@ const dndDesktopBridge: DndDesktopBridge = {
     createTrack: (input: CampaignAudioTrackInput) =>
       invoke(CHANNELS.AUDIO_CREATE_TRACK, input),
     deleteTrack: (id: number) => invoke(CHANNELS.AUDIO_DELETE_TRACK, id)
+  },
+  vtt: {
+    listScenes: (campaignId: number) => invoke(CHANNELS.VTT_LIST_SCENES, campaignId),
+    createScene: (input: VttSceneInput) => invoke(CHANNELS.VTT_CREATE_SCENE, input),
+    updateScene: (id: number, input: VttSceneUpdateInput) =>
+      invoke(CHANNELS.VTT_UPDATE_SCENE, id, input),
+    deleteScene: (id: number) => invoke(CHANNELS.VTT_DELETE_SCENE, id),
+    setActiveScene: (campaignId: number, sceneId: number) =>
+      invoke(CHANNELS.VTT_SET_ACTIVE_SCENE, campaignId, sceneId),
+    listTokens: (sceneId: number) => invoke(CHANNELS.VTT_LIST_TOKENS, sceneId),
+    createToken: (input: VttTokenInput) => invoke(CHANNELS.VTT_CREATE_TOKEN, input),
+    updateToken: (id: number, input: VttTokenUpdateInput) =>
+      invoke(CHANNELS.VTT_UPDATE_TOKEN, id, input),
+    deleteToken: (id: number) => invoke(CHANNELS.VTT_DELETE_TOKEN, id),
+    importImageAsset: (category: VttAssetCategory) =>
+      invoke(CHANNELS.VTT_IMPORT_IMAGE_ASSET, category)
   },
   system: {
     openExternalWhatsApp: (url: string) => invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url)

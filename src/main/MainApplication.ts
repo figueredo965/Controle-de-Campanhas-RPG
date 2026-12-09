@@ -12,6 +12,7 @@ import { NotificationLogRepository } from '../repositories/NotificationLogReposi
 import { PlayerRepository } from '../repositories/PlayerRepository';
 import { SessionRepository } from '../repositories/SessionRepository';
 import { UserRepository } from '../repositories/UserRepository';
+import { VttRepository } from '../repositories/VttRepository';
 import { AuthService } from '../services/AuthService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
@@ -88,6 +89,7 @@ export class MainApplication {
     const monsterNpcRepository = new MonsterNpcRepository(db);
     const notificationLogRepository = new NotificationLogRepository(db);
     const campaignAudioRepository = new CampaignAudioRepository(db);
+    const vttRepository = new VttRepository(db);
 
     const validationService = new ValidationService();
     const authService = new AuthService(userRepository, validationService);
@@ -107,6 +109,7 @@ export class MainApplication {
       monsterNpcRepository,
       notificationLogRepository,
       campaignAudioRepository,
+      vttRepository,
       dndRulesApiService,
       translationApiService,
       whatsAppNotificationService,

@@ -13,7 +13,11 @@ import {
   SessionDTO,
   SessionStatus,
   UserDTO,
-  UserRole
+  UserRole,
+  VttGridType,
+  VttSceneDTO,
+  VttTokenDTO,
+  VttTokenType
 } from '../shared/types';
 
 export type AbilityAttribute =
@@ -812,5 +816,277 @@ export class CampaignAudioTrackModel {
       license: this._license,
       createdAt: this._createdAt
     };
+  }
+}
+
+/**
+ * Modelo de domínio para Cena / Mapa do Tabletop VTT.
+ */
+export class VttSceneModel {
+  private readonly _id: number;
+  private readonly _campaignId: number;
+  private readonly _name: string;
+  private readonly _mapImagePath: string | null;
+  private readonly _mapWidth: number;
+  private readonly _mapHeight: number;
+  private readonly _gridType: VttGridType;
+  private readonly _gridSizePx: number;
+  private readonly _gridColor: string;
+  private readonly _gridOpacity: number;
+  private readonly _snapToGrid: boolean;
+  private readonly _cellDistanceFt: number;
+  private readonly _fogEnabled: boolean;
+  private readonly _fogDataJson: string | null;
+  private readonly _drawingsJson: string | null;
+  private readonly _isActive: boolean;
+  private readonly _createdAt?: string;
+  private readonly _updatedAt?: string;
+
+  public constructor(data: VttSceneDTO) {
+    this._id = data.id;
+    this._campaignId = data.campaignId;
+    this._name = data.name;
+    this._mapImagePath = data.mapImagePath ?? null;
+    this._mapWidth = data.mapWidth;
+    this._mapHeight = data.mapHeight;
+    this._gridType = data.gridType;
+    this._gridSizePx = data.gridSizePx;
+    this._gridColor = data.gridColor;
+    this._gridOpacity = data.gridOpacity;
+    this._snapToGrid = data.snapToGrid;
+    this._cellDistanceFt = data.cellDistanceFt;
+    this._fogEnabled = data.fogEnabled;
+    this._fogDataJson = data.fogDataJson ?? null;
+    this._drawingsJson = data.drawingsJson ?? null;
+    this._isActive = data.isActive;
+    this._createdAt = data.createdAt;
+    this._updatedAt = data.updatedAt;
+  }
+
+  public get id(): number {
+    return this._id;
+  }
+
+  public get campaignId(): number {
+    return this._campaignId;
+  }
+
+  public get name(): string {
+    return this._name;
+  }
+
+  public get mapImagePath(): string | null {
+    return this._mapImagePath;
+  }
+
+  public get mapWidth(): number {
+    return this._mapWidth;
+  }
+
+  public get mapHeight(): number {
+    return this._mapHeight;
+  }
+
+  public get gridType(): VttGridType {
+    return this._gridType;
+  }
+
+  public get gridSizePx(): number {
+    return this._gridSizePx;
+  }
+
+  public get gridColor(): string {
+    return this._gridColor;
+  }
+
+  public get gridOpacity(): number {
+    return this._gridOpacity;
+  }
+
+  public get snapToGrid(): boolean {
+    return this._snapToGrid;
+  }
+
+  public get cellDistanceFt(): number {
+    return this._cellDistanceFt;
+  }
+
+  public get fogEnabled(): boolean {
+    return this._fogEnabled;
+  }
+
+  public get fogDataJson(): string | null {
+    return this._fogDataJson;
+  }
+
+  public get drawingsJson(): string | null {
+    return this._drawingsJson;
+  }
+
+  public get isActive(): boolean {
+    return this._isActive;
+  }
+
+  public hasGrid(): boolean {
+    return this._gridType !== 'NONE';
+  }
+
+  public toDTO(): VttSceneDTO {
+    const dto: VttSceneDTO = {
+      id: this._id,
+      campaignId: this._campaignId,
+      name: this._name,
+      mapImagePath: this._mapImagePath,
+      mapWidth: this._mapWidth,
+      mapHeight: this._mapHeight,
+      gridType: this._gridType,
+      gridSizePx: this._gridSizePx,
+      gridColor: this._gridColor,
+      gridOpacity: this._gridOpacity,
+      snapToGrid: this._snapToGrid,
+      cellDistanceFt: this._cellDistanceFt,
+      fogEnabled: this._fogEnabled,
+      fogDataJson: this._fogDataJson,
+      drawingsJson: this._drawingsJson,
+      isActive: this._isActive
+    };
+
+    if (this._createdAt !== undefined) {
+      dto.createdAt = this._createdAt;
+    }
+    if (this._updatedAt !== undefined) {
+      dto.updatedAt = this._updatedAt;
+    }
+
+    return dto;
+  }
+}
+
+/**
+ * Modelo de domínio para Token posicionado em uma cena do Tabletop VTT.
+ */
+export class VttTokenModel {
+  private readonly _id: number;
+  private readonly _sceneId: number;
+  private readonly _name: string;
+  private readonly _tokenType: VttTokenType;
+  private readonly _referenceId: number | null;
+  private readonly _imagePath: string | null;
+  private readonly _x: number;
+  private readonly _y: number;
+  private readonly _sizeCells: number;
+  private readonly _rotation: number;
+  private readonly _ringColor: string;
+  private readonly _isHidden: boolean;
+  private readonly _hpCurrent: number | null;
+  private readonly _hpMax: number | null;
+  private readonly _createdAt?: string;
+  private readonly _updatedAt?: string;
+
+  public constructor(data: VttTokenDTO) {
+    this._id = data.id;
+    this._sceneId = data.sceneId;
+    this._name = data.name;
+    this._tokenType = data.tokenType;
+    this._referenceId = data.referenceId ?? null;
+    this._imagePath = data.imagePath ?? null;
+    this._x = data.x;
+    this._y = data.y;
+    this._sizeCells = data.sizeCells;
+    this._rotation = data.rotation;
+    this._ringColor = data.ringColor;
+    this._isHidden = data.isHidden;
+    this._hpCurrent = data.hpCurrent ?? null;
+    this._hpMax = data.hpMax ?? null;
+    this._createdAt = data.createdAt;
+    this._updatedAt = data.updatedAt;
+  }
+
+  public get id(): number {
+    return this._id;
+  }
+
+  public get sceneId(): number {
+    return this._sceneId;
+  }
+
+  public get name(): string {
+    return this._name;
+  }
+
+  public get tokenType(): VttTokenType {
+    return this._tokenType;
+  }
+
+  public get referenceId(): number | null {
+    return this._referenceId;
+  }
+
+  public get imagePath(): string | null {
+    return this._imagePath;
+  }
+
+  public get x(): number {
+    return this._x;
+  }
+
+  public get y(): number {
+    return this._y;
+  }
+
+  public get sizeCells(): number {
+    return this._sizeCells;
+  }
+
+  public get rotation(): number {
+    return this._rotation;
+  }
+
+  public get ringColor(): string {
+    return this._ringColor;
+  }
+
+  public get isHidden(): boolean {
+    return this._isHidden;
+  }
+
+  public get hpCurrent(): number | null {
+    return this._hpCurrent;
+  }
+
+  public get hpMax(): number | null {
+    return this._hpMax;
+  }
+
+  public isCharacterToken(): boolean {
+    return this._tokenType === 'CHARACTER';
+  }
+
+  public toDTO(): VttTokenDTO {
+    const dto: VttTokenDTO = {
+      id: this._id,
+      sceneId: this._sceneId,
+      name: this._name,
+      tokenType: this._tokenType,
+      referenceId: this._referenceId,
+      imagePath: this._imagePath,
+      x: this._x,
+      y: this._y,
+      sizeCells: this._sizeCells,
+      rotation: this._rotation,
+      ringColor: this._ringColor,
+      isHidden: this._isHidden,
+      hpCurrent: this._hpCurrent,
+      hpMax: this._hpMax
+    };
+
+    if (this._createdAt !== undefined) {
+      dto.createdAt = this._createdAt;
+    }
+    if (this._updatedAt !== undefined) {
+      dto.updatedAt = this._updatedAt;
+    }
+
+    return dto;
   }
 }

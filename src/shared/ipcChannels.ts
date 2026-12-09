@@ -27,6 +27,14 @@ import {
   SessionInput,
   TranslationResult,
   UserDTO,
+  VttAssetCategory,
+  VttAssetImportResult,
+  VttSceneDTO,
+  VttSceneInput,
+  VttSceneUpdateInput,
+  VttTokenDTO,
+  VttTokenInput,
+  VttTokenUpdateInput,
   WhatsAppConfig,
   WhatsAppSendResult
 } from './types';
@@ -84,6 +92,17 @@ export const IPC_CHANNELS = {
   AUDIO_LIST_BY_CAMPAIGN: 'audio:list-by-campaign',
   AUDIO_CREATE_TRACK: 'audio:create-track',
   AUDIO_DELETE_TRACK: 'audio:delete-track',
+
+  VTT_LIST_SCENES: 'vtt:list-scenes',
+  VTT_CREATE_SCENE: 'vtt:create-scene',
+  VTT_UPDATE_SCENE: 'vtt:update-scene',
+  VTT_DELETE_SCENE: 'vtt:delete-scene',
+  VTT_SET_ACTIVE_SCENE: 'vtt:set-active-scene',
+  VTT_LIST_TOKENS: 'vtt:list-tokens',
+  VTT_CREATE_TOKEN: 'vtt:create-token',
+  VTT_UPDATE_TOKEN: 'vtt:update-token',
+  VTT_DELETE_TOKEN: 'vtt:delete-token',
+  VTT_IMPORT_IMAGE_ASSET: 'vtt:import-image-asset',
 
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 } as const;
@@ -159,6 +178,18 @@ export interface DndDesktopBridge {
     listByCampaign(campaignId: number): Promise<IpcResult<CampaignAudioTrackDTO[]>>;
     createTrack(input: CampaignAudioTrackInput): Promise<IpcResult<CampaignAudioTrackDTO>>;
     deleteTrack(id: number): Promise<IpcResult>;
+  };
+  vtt: {
+    listScenes(campaignId: number): Promise<IpcResult<VttSceneDTO[]>>;
+    createScene(input: VttSceneInput): Promise<IpcResult<VttSceneDTO>>;
+    updateScene(id: number, input: VttSceneUpdateInput): Promise<IpcResult<VttSceneDTO>>;
+    deleteScene(id: number): Promise<IpcResult>;
+    setActiveScene(campaignId: number, sceneId: number): Promise<IpcResult<VttSceneDTO>>;
+    listTokens(sceneId: number): Promise<IpcResult<VttTokenDTO[]>>;
+    createToken(input: VttTokenInput): Promise<IpcResult<VttTokenDTO>>;
+    updateToken(id: number, input: VttTokenUpdateInput): Promise<IpcResult<VttTokenDTO>>;
+    deleteToken(id: number): Promise<IpcResult>;
+    importImageAsset(category: VttAssetCategory): Promise<IpcResult<VttAssetImportResult | null>>;
   };
   system: {
     openExternalWhatsApp(url: string): Promise<IpcResult>;

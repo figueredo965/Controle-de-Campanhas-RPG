@@ -13,12 +13,24 @@ import {
   RegisterInput,
   SessionInput,
   SessionStatus,
-  UserRole
+  UserRole,
+  VttAssetCategory,
+  VttGridType,
+  VttSceneInput,
+  VttSceneUpdateInput,
+  VttTokenInput,
+  VttTokenType,
+  VttTokenUpdateInput
 } from '../shared/types';
 import { AbilityScoreSet } from '../models/DomainModels';
 
 const VALID_AUDIO_CHANNELS: readonly AudioChannel[] = ['bgm', 'ambience', 'sfx'];
 const VALID_AUDIO_SOURCE_TYPES: readonly AudioSourceType[] = ['local', 'freesound'];
+const VALID_VTT_GRID_TYPES: readonly VttGridType[] = ['SQUARE', 'HEX', 'NONE'];
+const VALID_VTT_TOKEN_TYPES: readonly VttTokenType[] = ['CHARACTER', 'MONSTER', 'NPC', 'PROP'];
+const VALID_VTT_ASSET_CATEGORIES: readonly VttAssetCategory[] = ['maps', 'tokens'];
+const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const ALLOWED_VTT_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp'] as const;
 
 const VALID_CAMPAIGN_STATUSES: readonly CampaignStatus[] = [
   'PLANEJAMENTO',
@@ -121,6 +133,26 @@ export class ValidationService {
     input: CampaignAudioTrackInput
   ): CampaignAudioTrackInput {
     return ValidationService.sharedInstance.validateCampaignAudioTrackInput(input);
+  }
+
+  public static validateVttSceneInput(input: VttSceneInput): VttSceneInput {
+    return ValidationService.sharedInstance.validateVttSceneInput(input);
+  }
+
+  public static validateVttSceneUpdateInput(input: VttSceneUpdateInput): VttSceneUpdateInput {
+    return ValidationService.sharedInstance.validateVttSceneUpdateInput(input);
+  }
+
+  public static validateVttTokenInput(input: VttTokenInput): VttTokenInput {
+    return ValidationService.sharedInstance.validateVttTokenInput(input);
+  }
+
+  public static validateVttTokenUpdateInput(input: VttTokenUpdateInput): VttTokenUpdateInput {
+    return ValidationService.sharedInstance.validateVttTokenUpdateInput(input);
+  }
+
+  public static validateVttAssetCategory(category: unknown): VttAssetCategory {
+    return ValidationService.sharedInstance.validateVttAssetCategory(category);
   }
 
   public sanitizeText(
@@ -443,6 +475,381 @@ export class ValidationService {
       authorName: rawAuthor ? rawAuthor : null,
       license: rawLicense ? rawLicense : null
     };
+  }
+
+  public validateVttAssetCategory(category: unknown): VttAssetCategory {
+    return this.validateEnum(category, VALID_VTT_ASSET_CATEGORIES, 'Categoria de asset VTT');
+  }
+
+  public validateVttSceneInput(input: VttSceneInput): VttSceneInput {
+    this.assertObject(input, 'Dados da cena VTT');
+
+    const campaignId = this.validateIntRange(
+      input.campaignId,
+      1,
+      Number.MAX_SAFE_INTEGER,
+      'ID da campanha'
+    );
+    const name = this.sanitizeText(input.name, 120, 'Nome da cena', false);
+    if (name.length < 2) {
+      throw new ValidationError('Nome da cena deve ter pelo menos 2 caracteres.');
+    }
+
+    const validated: VttSceneInput = {
+      campaignId,
+      name,
+      mapImagePath: this.validateOptionalVttAssetPath(input.mapImagePath, 'Caminho do mapa'),
+      mapWidth:
+        input.mapWidth === undefined
+          ? 1920
+          : this.validateIntRange(input.mapWidth, 100, 16384, 'Largura do mapa'),
+      mapHeight:
+        input.mapHeight === undefined
+          ? 1080
+          : this.validateIntRange(input.mapHeight, 100, 16384, 'Altura do mapa'),
+      gridType:
+        input.gridType === undefined
+          ? 'SQUARE'
+          : this.validateEnum(input.gridType, VALID_VTT_GRID_TYPES, 'Tipo de grade'),
+      gridSizePx:
+        input.gridSizePx === undefined
+          ? 64
+          : this.validateIntRange(input.gridSizePx, 16, 512, 'Tamanho da célula da grade (px)'),
+      gridColor:
+        input.gridColor === undefined
+          ? '#C5A15A'
+          : this.validateHexColor(input.gridColor, 'Cor da grade'),
+      gridOpacity:
+        input.gridOpacity === undefined
+          ? 0.35
+          : this.validateFloatRange(input.gridOpacity, 0, 1, 'Opacidade da grade'),
+      snapToGrid:
+        input.snapToGrid === undefined
+          ? true
+          : this.validateBoolean(input.snapToGrid, 'Alinhar à grade'),
+      cellDistanceFt:
+        input.cellDistanceFt === undefined
+          ? 5
+          : this.validateIntRange(input.cellDistanceFt, 1, 1000, 'Distância por célula (ft)'),
+      fogEnabled:
+        input.fogEnabled === undefined
+          ? false
+          : this.validateBoolean(input.fogEnabled, 'Névoa de guerra'),
+      fogDataJson: this.validateOptionalJsonString(input.fogDataJson, 'Dados da névoa de guerra'),
+      drawingsJson: this.validateOptionalJsonString(input.drawingsJson, 'Dados de desenho'),
+      isActive:
+        input.isActive === undefined
+          ? false
+          : this.validateBoolean(input.isActive, 'Cena ativa')
+    };
+
+    return validated;
+  }
+
+  public validateVttSceneUpdateInput(input: VttSceneUpdateInput): VttSceneUpdateInput {
+    this.assertObject(input, 'Atualização da cena VTT');
+    const validated: VttSceneUpdateInput = {};
+
+    if (input.name !== undefined) {
+      const name = this.sanitizeText(input.name, 120, 'Nome da cena', false);
+      if (name.length < 2) {
+        throw new ValidationError('Nome da cena deve ter pelo menos 2 caracteres.');
+      }
+      validated.name = name;
+    }
+    if (input.mapImagePath !== undefined) {
+      validated.mapImagePath = this.validateOptionalVttAssetPath(
+        input.mapImagePath,
+        'Caminho do mapa'
+      );
+    }
+    if (input.mapWidth !== undefined) {
+      validated.mapWidth = this.validateIntRange(input.mapWidth, 100, 16384, 'Largura do mapa');
+    }
+    if (input.mapHeight !== undefined) {
+      validated.mapHeight = this.validateIntRange(input.mapHeight, 100, 16384, 'Altura do mapa');
+    }
+    if (input.gridType !== undefined) {
+      validated.gridType = this.validateEnum(input.gridType, VALID_VTT_GRID_TYPES, 'Tipo de grade');
+    }
+    if (input.gridSizePx !== undefined) {
+      validated.gridSizePx = this.validateIntRange(
+        input.gridSizePx,
+        16,
+        512,
+        'Tamanho da célula da grade (px)'
+      );
+    }
+    if (input.gridColor !== undefined) {
+      validated.gridColor = this.validateHexColor(input.gridColor, 'Cor da grade');
+    }
+    if (input.gridOpacity !== undefined) {
+      validated.gridOpacity = this.validateFloatRange(input.gridOpacity, 0, 1, 'Opacidade da grade');
+    }
+    if (input.snapToGrid !== undefined) {
+      validated.snapToGrid = this.validateBoolean(input.snapToGrid, 'Alinhar à grade');
+    }
+    if (input.cellDistanceFt !== undefined) {
+      validated.cellDistanceFt = this.validateIntRange(
+        input.cellDistanceFt,
+        1,
+        1000,
+        'Distância por célula (ft)'
+      );
+    }
+    if (input.fogEnabled !== undefined) {
+      validated.fogEnabled = this.validateBoolean(input.fogEnabled, 'Névoa de guerra');
+    }
+    if (input.fogDataJson !== undefined) {
+      validated.fogDataJson = this.validateOptionalJsonString(
+        input.fogDataJson,
+        'Dados da névoa de guerra'
+      );
+    }
+    if (input.drawingsJson !== undefined) {
+      validated.drawingsJson = this.validateOptionalJsonString(
+        input.drawingsJson,
+        'Dados de desenho'
+      );
+    }
+    if (input.isActive !== undefined) {
+      validated.isActive = this.validateBoolean(input.isActive, 'Cena ativa');
+    }
+
+    if (Object.keys(validated).length === 0) {
+      throw new ValidationError('Nenhum campo válido informado para atualizar a cena.');
+    }
+
+    return validated;
+  }
+
+  public validateVttTokenInput(input: VttTokenInput): VttTokenInput {
+    this.assertObject(input, 'Dados do token VTT');
+
+    const sceneId = this.validateIntRange(input.sceneId, 1, Number.MAX_SAFE_INTEGER, 'ID da cena');
+    const name = this.sanitizeText(input.name, 120, 'Nome do token', false);
+    const tokenType =
+      input.tokenType === undefined
+        ? 'PROP'
+        : this.validateEnum(input.tokenType, VALID_VTT_TOKEN_TYPES, 'Tipo de token');
+
+    const referenceId =
+      input.referenceId === undefined || input.referenceId === null
+        ? null
+        : this.validateIntRange(
+            input.referenceId,
+            1,
+            Number.MAX_SAFE_INTEGER,
+            'ID de referência do token'
+          );
+
+    const hpMax =
+      input.hpMax === undefined || input.hpMax === null
+        ? null
+        : this.validateIntRange(input.hpMax, 1, 99999, 'PV Máximo do token');
+
+    const hpCurrent =
+      input.hpCurrent === undefined || input.hpCurrent === null
+        ? null
+        : this.validateIntRange(input.hpCurrent, 0, 99999, 'PV Atual do token');
+
+    return {
+      sceneId,
+      name,
+      tokenType,
+      referenceId,
+      imagePath: this.validateOptionalVttAssetPath(input.imagePath, 'Imagem do token'),
+      x:
+        input.x === undefined
+          ? 128
+          : this.validateFiniteFloatRange(input.x, -50000, 50000, 'Posição X do token'),
+      y:
+        input.y === undefined
+          ? 128
+          : this.validateFiniteFloatRange(input.y, -50000, 50000, 'Posição Y do token'),
+      sizeCells:
+        input.sizeCells === undefined
+          ? 1
+          : this.validateIntRange(input.sizeCells, 1, 8, 'Tamanho do token (células)'),
+      rotation:
+        input.rotation === undefined
+          ? 0
+          : this.validateFiniteFloatRange(input.rotation, -360, 360, 'Rotação do token'),
+      ringColor:
+        input.ringColor === undefined
+          ? '#C5A15A'
+          : this.validateHexColor(input.ringColor, 'Cor do aro do token'),
+      isHidden:
+        input.isHidden === undefined
+          ? false
+          : this.validateBoolean(input.isHidden, 'Token oculto'),
+      hpCurrent,
+      hpMax
+    };
+  }
+
+  public validateVttTokenUpdateInput(input: VttTokenUpdateInput): VttTokenUpdateInput {
+    this.assertObject(input, 'Atualização do token VTT');
+    const validated: VttTokenUpdateInput = {};
+
+    if (input.name !== undefined) {
+      validated.name = this.sanitizeText(input.name, 120, 'Nome do token', false);
+    }
+    if (input.tokenType !== undefined) {
+      validated.tokenType = this.validateEnum(
+        input.tokenType,
+        VALID_VTT_TOKEN_TYPES,
+        'Tipo de token'
+      );
+    }
+    if (input.referenceId !== undefined) {
+      validated.referenceId =
+        input.referenceId === null
+          ? null
+          : this.validateIntRange(
+              input.referenceId,
+              1,
+              Number.MAX_SAFE_INTEGER,
+              'ID de referência do token'
+            );
+    }
+    if (input.imagePath !== undefined) {
+      validated.imagePath = this.validateOptionalVttAssetPath(input.imagePath, 'Imagem do token');
+    }
+    if (input.x !== undefined) {
+      validated.x = this.validateFiniteFloatRange(input.x, -50000, 50000, 'Posição X do token');
+    }
+    if (input.y !== undefined) {
+      validated.y = this.validateFiniteFloatRange(input.y, -50000, 50000, 'Posição Y do token');
+    }
+    if (input.sizeCells !== undefined) {
+      validated.sizeCells = this.validateIntRange(
+        input.sizeCells,
+        1,
+        8,
+        'Tamanho do token (células)'
+      );
+    }
+    if (input.rotation !== undefined) {
+      validated.rotation = this.validateFiniteFloatRange(
+        input.rotation,
+        -360,
+        360,
+        'Rotação do token'
+      );
+    }
+    if (input.ringColor !== undefined) {
+      validated.ringColor = this.validateHexColor(input.ringColor, 'Cor do aro do token');
+    }
+    if (input.isHidden !== undefined) {
+      validated.isHidden = this.validateBoolean(input.isHidden, 'Token oculto');
+    }
+    if (input.hpCurrent !== undefined) {
+      validated.hpCurrent =
+        input.hpCurrent === null
+          ? null
+          : this.validateIntRange(input.hpCurrent, 0, 99999, 'PV Atual do token');
+    }
+    if (input.hpMax !== undefined) {
+      validated.hpMax =
+        input.hpMax === null
+          ? null
+          : this.validateIntRange(input.hpMax, 1, 99999, 'PV Máximo do token');
+    }
+
+    if (Object.keys(validated).length === 0) {
+      throw new ValidationError('Nenhum campo válido informado para atualizar o token.');
+    }
+
+    return validated;
+  }
+
+  private validateOptionalVttAssetPath(value: unknown, fieldName: string): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    const sanitized = this.sanitizeText(value, 500, fieldName, true);
+    if (sanitized.length === 0) {
+      return null;
+    }
+
+    const lower = sanitized.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('vbscript:') ||
+      lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('file://')
+    ) {
+      throw new ValidationError(`${fieldName} deve ser um caminho de arquivo local autorizado.`);
+    }
+
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(sanitized)) {
+      throw new ValidationError(`${fieldName} não pode conter sequências de travessia de diretório (..).`);
+    }
+
+    const hasAllowedExt = ALLOWED_VTT_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    if (!hasAllowedExt) {
+      throw new ValidationError(
+        `${fieldName} deve apontar para uma imagem válida (.png, .jpg, .jpeg ou .webp).`
+      );
+    }
+
+    return sanitized;
+  }
+
+  private validateHexColor(value: unknown, fieldName: string): string {
+    const sanitized = this.sanitizeText(value, 20, fieldName, false);
+    if (!HEX_COLOR_REGEX.test(sanitized)) {
+      throw new ValidationError(`${fieldName} deve ser uma cor hexadecimal válida (ex.: #C5A15A).`);
+    }
+    return sanitized.toUpperCase();
+  }
+
+  private validateOptionalJsonString(value: unknown, fieldName: string): string | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+    if (typeof value !== 'string') {
+      throw new ValidationError(`${fieldName} deve ser uma string JSON válida.`);
+    }
+    const cleaned = value.replace(CONTROL_CHARS_REGEX, '').trim();
+    if (cleaned.length === 0) {
+      return null;
+    }
+    if (cleaned.length > 500000) {
+      throw new ValidationError(`${fieldName} excede o tamanho máximo permitido.`);
+    }
+    try {
+      JSON.parse(cleaned);
+    } catch {
+      throw new ValidationError(`${fieldName} não contém JSON válido.`);
+    }
+    return cleaned;
+  }
+
+  private validateBoolean(value: unknown, fieldName: string): boolean {
+    if (typeof value !== 'boolean') {
+      throw new ValidationError(`${fieldName} deve ser um valor booleano.`);
+    }
+    return value;
+  }
+
+  private validateFiniteFloatRange(
+    value: unknown,
+    min: number,
+    max: number,
+    fieldName: string
+  ): number {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new ValidationError(`${fieldName} deve ser um número válido.`);
+    }
+    if (value < min || value > max) {
+      throw new ValidationError(`${fieldName} deve estar entre ${min} e ${max}.`);
+    }
+    return Number(value.toFixed(2));
   }
 
   private assertObject(value: unknown, label: string): void {

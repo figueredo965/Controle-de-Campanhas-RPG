@@ -8,7 +8,7 @@ interface TableDefinition {
 
 /**
  * Responsible for idempotent initialization of the normalized relational MySQL schema.
- * Creates 10 InnoDB tables with foreign keys and indexes.
+ * Creates 12 InnoDB tables with foreign keys and indexes.
  */
 export class SchemaManager {
   private readonly db: DatabaseConnection;
@@ -255,6 +255,66 @@ export class SchemaManager {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `,
     },
+    {
+      name: 'vtt_scenes',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS vtt_scenes (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          campaign_id INT UNSIGNED NOT NULL,
+          name VARCHAR(120) NOT NULL,
+          map_image_path VARCHAR(500) NULL,
+          map_width INT NOT NULL DEFAULT 1920,
+          map_height INT NOT NULL DEFAULT 1080,
+          grid_type ENUM('SQUARE', 'HEX', 'NONE') NOT NULL DEFAULT 'SQUARE',
+          grid_size_px INT NOT NULL DEFAULT 64,
+          grid_color VARCHAR(20) NOT NULL DEFAULT '#C5A15A',
+          grid_opacity DECIMAL(3, 2) NOT NULL DEFAULT 0.35,
+          snap_to_grid TINYINT(1) NOT NULL DEFAULT 1,
+          cell_distance_ft INT NOT NULL DEFAULT 5,
+          fog_enabled TINYINT(1) NOT NULL DEFAULT 0,
+          fog_data_json LONGTEXT NULL,
+          drawings_json LONGTEXT NULL,
+          is_active TINYINT(1) NOT NULL DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_vtt_scenes_campaign_id (campaign_id),
+          INDEX idx_vtt_scenes_active (campaign_id, is_active),
+          CONSTRAINT fk_vtt_scenes_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
+      name: 'vtt_tokens',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS vtt_tokens (
+          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          scene_id INT UNSIGNED NOT NULL,
+          name VARCHAR(120) NOT NULL,
+          token_type ENUM('CHARACTER', 'MONSTER', 'NPC', 'PROP') NOT NULL DEFAULT 'PROP',
+          reference_id INT UNSIGNED NULL,
+          image_path VARCHAR(500) NULL,
+          x DOUBLE NOT NULL DEFAULT 128,
+          y DOUBLE NOT NULL DEFAULT 128,
+          size_cells INT NOT NULL DEFAULT 1,
+          rotation DOUBLE NOT NULL DEFAULT 0,
+          ring_color VARCHAR(20) NOT NULL DEFAULT '#C5A15A',
+          is_hidden TINYINT(1) NOT NULL DEFAULT 0,
+          hp_current INT NULL,
+          hp_max INT NULL,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_vtt_tokens_scene_id (scene_id),
+          INDEX idx_vtt_tokens_type_ref (token_type, reference_id),
+          CONSTRAINT fk_vtt_tokens_scene
+            FOREIGN KEY (scene_id) REFERENCES vtt_scenes(id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
   ];
 
   constructor(db: DatabaseConnection = DatabaseConnection.getInstance()) {
@@ -266,7 +326,7 @@ export class SchemaManager {
   }
 
   /**
-   * Creates all 10 relational tables in dependency order if they do not already exist,
+   * Creates all 12 relational tables in dependency order if they do not already exist,
    * and applies idempotent column migrations for existing schemas.
    */
   public async initializeSchema(): Promise<void> {

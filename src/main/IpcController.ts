@@ -1,5 +1,7 @@
+import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
-import { BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent, OpenDialogOptions, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent, OpenDialogOptions, shell } from 'electron';
 import { CampaignAudioRepository } from '../repositories/CampaignAudioRepository';
 import { CampaignRepository } from '../repositories/CampaignRepository';
 import { CharacterRepository } from '../repositories/CharacterRepository';
@@ -7,6 +9,7 @@ import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
 import { NotificationLogRepository } from '../repositories/NotificationLogRepository';
 import { PlayerRepository } from '../repositories/PlayerRepository';
 import { SessionRepository } from '../repositories/SessionRepository';
+import { VttRepository } from '../repositories/VttRepository';
 import { AuthError, AuthService } from '../services/AuthService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
@@ -31,6 +34,12 @@ import {
   RegisterInput,
   SessionInput,
   UserDTO,
+  VttAssetCategory,
+  VttAssetImportResult,
+  VttSceneInput,
+  VttSceneUpdateInput,
+  VttTokenInput,
+  VttTokenUpdateInput,
   WhatsAppConfig,
   WhatsAppSendResult
 } from '../shared/types';
@@ -45,6 +54,7 @@ export interface IpcControllerDependencies {
   monsterNpcRepository: MonsterNpcRepository;
   notificationLogRepository: NotificationLogRepository;
   campaignAudioRepository: CampaignAudioRepository;
+  vttRepository: VttRepository;
   dndRulesApiService: DndRulesApiService;
   translationApiService: TranslationApiService;
   whatsAppNotificationService: WhatsAppNotificationService;
@@ -78,6 +88,7 @@ export class IpcController {
     this.registerMonsterHandlers();
     this.registerApiHandlers();
     this.registerAudioHandlers();
+    this.registerVttHandlers();
     this.registerSystemHandlers();
   }
 
@@ -798,6 +809,298 @@ export class IpcController {
         throw new Error('Faixa de áudio não encontrada para exclusão.');
       }
     });
+  }
+
+  private registerVttHandlers(): void {
+    this.handle(IPC_CHANNELS.VTT_LIST_SCENES, async (_event, campaignId: number) => {
+      const user = this.requireUser();
+      const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+      await this.requireCampaignReadAccess(safeCampaignId, user);
+      return this.deps.vttRepository.findScenesByCampaign(safeCampaignId);
+    });
+
+    this.handle(IPC_CHANNELS.VTT_CREATE_SCENE, async (_event, input: VttSceneInput) => {
+      const user = this.requireDm();
+      const validated = this.deps.validationService.validateVttSceneInput(input);
+      await this.requireCampaignOwner(validated.campaignId, user.id);
+
+      if (validated.mapImagePath) {
+        validated.mapImagePath = this.resolveAuthorizedVttAssetPath(validated.mapImagePath);
+      }
+
+      return this.deps.vttRepository.createScene(validated);
+    });
+
+    this.handle(
+      IPC_CHANNELS.VTT_UPDATE_SCENE,
+      async (_event, id: number, input: VttSceneUpdateInput) => {
+        const user = this.requireDm();
+        const sceneId = this.validatePositiveId(id, 'ID da cena');
+        const existing = await this.deps.vttRepository.findSceneById(sceneId);
+        if (!existing) {
+          throw new Error('Cena VTT não encontrada.');
+        }
+        await this.requireCampaignOwner(existing.campaignId, user.id);
+
+        const validated = this.deps.validationService.validateVttSceneUpdateInput(input);
+        if (validated.mapImagePath) {
+          validated.mapImagePath = this.resolveAuthorizedVttAssetPath(validated.mapImagePath);
+        }
+
+        const updated = await this.deps.vttRepository.updateScene(sceneId, validated);
+        if (!updated) {
+          throw new Error('Cena VTT não encontrada.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.VTT_DELETE_SCENE, async (_event, id: number) => {
+      const user = this.requireDm();
+      const sceneId = this.validatePositiveId(id, 'ID da cena');
+      const existing = await this.deps.vttRepository.findSceneById(sceneId);
+      if (!existing) {
+        throw new Error('Cena VTT não encontrada.');
+      }
+      await this.requireCampaignOwner(existing.campaignId, user.id);
+
+      const deleted = await this.deps.vttRepository.deleteScene(sceneId);
+      if (!deleted) {
+        throw new Error('Cena VTT não encontrada para exclusão.');
+      }
+    });
+
+    this.handle(
+      IPC_CHANNELS.VTT_SET_ACTIVE_SCENE,
+      async (_event, campaignId: number, sceneId: number) => {
+        const user = this.requireDm();
+        const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
+        const safeSceneId = this.validatePositiveId(sceneId, 'ID da cena');
+        await this.requireCampaignOwner(safeCampaignId, user.id);
+
+        const updated = await this.deps.vttRepository.setActiveScene(safeCampaignId, safeSceneId);
+        if (!updated) {
+          throw new Error('Cena VTT não encontrada para esta campanha.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.VTT_LIST_TOKENS, async (_event, sceneId: number) => {
+      const user = this.requireUser();
+      const safeSceneId = this.validatePositiveId(sceneId, 'ID da cena');
+      const scene = await this.deps.vttRepository.findSceneById(safeSceneId);
+      if (!scene) {
+        throw new Error('Cena VTT não encontrada.');
+      }
+      await this.requireCampaignReadAccess(scene.campaignId, user);
+
+      const includeHidden = user.role === 'DM';
+      return this.deps.vttRepository.findTokensByScene(safeSceneId, includeHidden);
+    });
+
+    this.handle(IPC_CHANNELS.VTT_CREATE_TOKEN, async (_event, input: VttTokenInput) => {
+      const user = this.requireDm();
+      const validated = this.deps.validationService.validateVttTokenInput(input);
+      const scene = await this.deps.vttRepository.findSceneById(validated.sceneId);
+      if (!scene) {
+        throw new Error('Cena VTT não encontrada.');
+      }
+      await this.requireCampaignOwner(scene.campaignId, user.id);
+
+      if (validated.imagePath) {
+        validated.imagePath = this.resolveAuthorizedVttAssetPath(validated.imagePath);
+      }
+
+      return this.deps.vttRepository.createToken(validated);
+    });
+
+    this.handle(
+      IPC_CHANNELS.VTT_UPDATE_TOKEN,
+      async (_event, id: number, input: VttTokenUpdateInput) => {
+        const user = this.requireUser();
+        const tokenId = this.validatePositiveId(id, 'ID do token');
+        const existingToken = await this.deps.vttRepository.findTokenById(tokenId);
+        if (!existingToken) {
+          throw new Error('Token VTT não encontrado.');
+        }
+
+        const scene = await this.deps.vttRepository.findSceneById(existingToken.sceneId);
+        if (!scene) {
+          throw new Error('Cena VTT não encontrada.');
+        }
+
+        const validated = this.deps.validationService.validateVttTokenUpdateInput(input);
+
+        if (user.role === 'DM') {
+          await this.requireCampaignOwner(scene.campaignId, user.id);
+          if (validated.imagePath) {
+            validated.imagePath = this.resolveAuthorizedVttAssetPath(validated.imagePath);
+          }
+          const updated = await this.deps.vttRepository.updateToken(tokenId, validated);
+          if (!updated) {
+            throw new Error('Token VTT não encontrado.');
+          }
+          return updated;
+        }
+
+        // PLAYER: apenas tokens de seus próprios personagens, visíveis, e apenas x/y/rotation
+        await this.requireCampaignReadAccess(scene.campaignId, user);
+        if (
+          existingToken.isHidden ||
+          existingToken.tokenType !== 'CHARACTER' ||
+          existingToken.referenceId === null
+        ) {
+          throw new AuthError(
+            'Jogadores só podem movimentar tokens visíveis vinculados aos seus próprios personagens.'
+          );
+        }
+
+        const character = await this.deps.characterRepository.findByIdWithItems(
+          existingToken.referenceId
+        );
+        if (!character || character.campaignId !== scene.campaignId) {
+          throw new AuthError('Personagem vinculado ao token não pertence a esta campanha.');
+        }
+
+        const ownsPlayer = await this.deps.playerRepository.isOwnedByUser(
+          character.playerId,
+          user.id,
+          user.email
+        );
+        if (!ownsPlayer) {
+          throw new AuthError('Você só pode movimentar os tokens dos seus próprios personagens.');
+        }
+
+        const allowedKeys = new Set(['x', 'y', 'rotation']);
+        const requestedKeys = Object.keys(validated);
+        const hasForbiddenField = requestedKeys.some((key) => !allowedKeys.has(key));
+        if (hasForbiddenField) {
+          throw new AuthError(
+            'Jogadores podem atualizar apenas posição (x, y) e rotação de seus tokens.'
+          );
+        }
+
+        const playerUpdate: VttTokenUpdateInput = {};
+        if (validated.x !== undefined) {
+          playerUpdate.x = validated.x;
+        }
+        if (validated.y !== undefined) {
+          playerUpdate.y = validated.y;
+        }
+        if (validated.rotation !== undefined) {
+          playerUpdate.rotation = validated.rotation;
+        }
+
+        const updated = await this.deps.vttRepository.updateToken(tokenId, playerUpdate);
+        if (!updated) {
+          throw new Error('Token VTT não encontrado.');
+        }
+        return updated;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.VTT_DELETE_TOKEN, async (_event, id: number) => {
+      const user = this.requireDm();
+      const tokenId = this.validatePositiveId(id, 'ID do token');
+      const existingToken = await this.deps.vttRepository.findTokenById(tokenId);
+      if (!existingToken) {
+        throw new Error('Token VTT não encontrado.');
+      }
+
+      const scene = await this.deps.vttRepository.findSceneById(existingToken.sceneId);
+      if (!scene) {
+        throw new Error('Cena VTT não encontrada.');
+      }
+      await this.requireCampaignOwner(scene.campaignId, user.id);
+
+      const deleted = await this.deps.vttRepository.deleteToken(tokenId);
+      if (!deleted) {
+        throw new Error('Token VTT não encontrado para exclusão.');
+      }
+    });
+
+    this.handle(
+      IPC_CHANNELS.VTT_IMPORT_IMAGE_ASSET,
+      async (_event, category: VttAssetCategory): Promise<VttAssetImportResult | null> => {
+        this.requireDm();
+        const safeCategory = this.deps.validationService.validateVttAssetCategory(category);
+
+        const dialogOptions: OpenDialogOptions = {
+          title:
+            safeCategory === 'maps'
+              ? 'Selecionar imagem do mapa VTT'
+              : 'Selecionar imagem de token VTT',
+          filters: [{ name: 'Imagens VTT', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+          properties: ['openFile']
+        };
+
+        const focusedWindow = BrowserWindow.getFocusedWindow();
+        const result = focusedWindow
+          ? await dialog.showOpenDialog(focusedWindow, dialogOptions)
+          : await dialog.showOpenDialog(dialogOptions);
+
+        if (result.canceled || result.filePaths.length === 0) {
+          return null;
+        }
+
+        const sourcePath = path.resolve(result.filePaths[0]);
+        const ext = path.extname(sourcePath).toLowerCase();
+        if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+          throw new ValidationError('Formato de imagem inválido. Use .png, .jpg, .jpeg ou .webp.');
+        }
+
+        const stats = await fs.promises.stat(sourcePath);
+        if (!stats.isFile()) {
+          throw new ValidationError('O caminho selecionado não é um arquivo válido.');
+        }
+        const maxAssetBytes = 25 * 1024 * 1024;
+        if (stats.size > maxAssetBytes) {
+          throw new ValidationError('A imagem selecionada excede o limite de 25 MB.');
+        }
+
+        const targetDir = path.join(this.getVttAssetsRootDir(), safeCategory);
+        await fs.promises.mkdir(targetDir, { recursive: true });
+
+        const rawBase = path.basename(sourcePath, ext);
+        const safeSlug =
+          rawBase
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-zA-Z0-9_-]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48) || 'asset';
+        const fileName = `${safeSlug}-${crypto.randomUUID().slice(0, 8)}${ext}`;
+        const destinationPath = path.resolve(targetDir, fileName);
+
+        if (!destinationPath.startsWith(`${path.resolve(targetDir)}${path.sep}`)) {
+          throw new ValidationError('Caminho de destino inválido para asset VTT.');
+        }
+
+        await fs.promises.copyFile(sourcePath, destinationPath);
+
+        return {
+          category: safeCategory,
+          fileName,
+          storedPath: destinationPath
+        };
+      }
+    );
+  }
+
+  private getVttAssetsRootDir(): string {
+    return path.resolve(app.getPath('userData'), 'vtt-assets');
+  }
+
+  private resolveAuthorizedVttAssetPath(rawAssetPath: string): string {
+    const assetsRoot = this.getVttAssetsRootDir();
+    const resolved = path.resolve(rawAssetPath);
+    if (!resolved.startsWith(`${assetsRoot}${path.sep}`)) {
+      throw new ValidationError(
+        'Caminho de imagem VTT não autorizado. Importe a imagem pelo seletor do aplicativo.'
+      );
+    }
+    return resolved;
   }
 
   private registerSystemHandlers(): void {
