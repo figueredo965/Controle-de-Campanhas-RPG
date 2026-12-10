@@ -1,4 +1,6 @@
 import {
+  ApiIntegrationsUpdateInput,
+  ApiResetScope,
   AudioChannel,
   AudioSourceType,
   CampaignAudioTrackInput,
@@ -20,9 +22,24 @@ import {
   VttSceneUpdateInput,
   VttTokenInput,
   VttTokenType,
-  VttTokenUpdateInput
+  VttTokenUpdateInput,
+  WhatsAppConfig,
+  WhatsAppProvider
 } from '../shared/types';
 import { AbilityScoreSet } from '../models/DomainModels';
+
+const VALID_API_RESET_SCOPES: readonly ApiResetScope[] = [
+  'all',
+  'freesound',
+  'whatsapp',
+  'translation'
+];
+const VALID_WHATSAPP_PROVIDERS: readonly WhatsAppProvider[] = [
+  'cloud_api',
+  'evolution',
+  'callmebot',
+  'link_only'
+];
 
 const VALID_AUDIO_CHANNELS: readonly AudioChannel[] = ['bgm', 'ambience', 'sfx'];
 const VALID_AUDIO_SOURCE_TYPES: readonly AudioSourceType[] = ['local', 'freesound'];
@@ -759,6 +776,106 @@ export class ValidationService {
 
     if (Object.keys(validated).length === 0) {
       throw new ValidationError('Nenhum campo válido informado para atualizar o token.');
+    }
+
+    return validated;
+  }
+
+  public validateApiResetScope(scope: unknown): ApiResetScope {
+    return this.validateEnum(scope, VALID_API_RESET_SCOPES, 'Escopo de limpeza da API');
+  }
+
+  public validateApiIntegrationsUpdateInput(input: unknown): ApiIntegrationsUpdateInput {
+    this.assertObject(input, 'Configuração de integrações de API');
+    const raw = input as Record<string, unknown>;
+    const validated: ApiIntegrationsUpdateInput = {};
+
+    if (raw.freesoundApiKey !== undefined) {
+      const cleanKey = this.sanitizeText(
+        raw.freesoundApiKey,
+        300,
+        'Chave da Freesound API',
+        true
+      );
+      if (cleanKey && !cleanKey.includes('****')) {
+        validated.freesoundApiKey = cleanKey;
+      }
+    }
+
+    if (raw.translationContactEmail !== undefined) {
+      const cleanEmail = this.sanitizeText(
+        raw.translationContactEmail,
+        160,
+        'E-mail de contato MyMemory',
+        true
+      );
+      validated.translationContactEmail = cleanEmail ? this.validateEmail(cleanEmail) : '';
+    }
+
+    if (raw.whatsapp !== undefined) {
+      this.assertObject(raw.whatsapp, 'Configuração WhatsApp');
+      const rawWa = raw.whatsapp as Record<string, unknown>;
+      const waValidated: Partial<WhatsAppConfig> = {};
+
+      if (rawWa.provider !== undefined) {
+        waValidated.provider = this.validateEnum(
+          rawWa.provider,
+          VALID_WHATSAPP_PROVIDERS,
+          'Provedor WhatsApp'
+        );
+      }
+
+      if (rawWa.apiUrl !== undefined) {
+        const cleanUrl = this.sanitizeText(rawWa.apiUrl, 300, 'URL da API WhatsApp', true);
+        if (cleanUrl) {
+          let parsed: URL;
+          try {
+            parsed = new URL(cleanUrl);
+          } catch {
+            throw new ValidationError('URL da API WhatsApp deve ser uma URL válida (http/https).');
+          }
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new ValidationError('URL da API WhatsApp deve usar protocolo http ou https.');
+          }
+          waValidated.apiUrl = parsed.toString().replace(/\/+$/, '');
+        } else {
+          waValidated.apiUrl = '';
+        }
+      }
+
+      if (rawWa.apiToken !== undefined) {
+        const cleanToken = this.sanitizeText(
+          rawWa.apiToken,
+          500,
+          'Token da API WhatsApp',
+          true
+        );
+        if (cleanToken && !cleanToken.includes('****')) {
+          waValidated.apiToken = cleanToken;
+        }
+      }
+
+      if (rawWa.phoneNumberId !== undefined) {
+        waValidated.phoneNumberId = this.sanitizeText(
+          rawWa.phoneNumberId,
+          80,
+          'Phone Number ID',
+          true
+        );
+      }
+
+      if (rawWa.instanceName !== undefined) {
+        waValidated.instanceName = this.sanitizeText(
+          rawWa.instanceName,
+          80,
+          'Nome da instância',
+          true
+        );
+      }
+
+      if (Object.keys(waValidated).length > 0) {
+        validated.whatsapp = waValidated;
+      }
     }
 
     return validated;

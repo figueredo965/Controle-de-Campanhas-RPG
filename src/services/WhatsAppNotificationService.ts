@@ -33,9 +33,31 @@ const VALID_PROVIDERS: readonly WhatsAppProvider[] = [
 export class WhatsAppNotificationService {
   private readonly timeoutMs: number;
   private sessionConfig: WhatsAppConfig | null = null;
+  private persistentConfig: WhatsAppConfig | null = null;
 
   constructor(options: WhatsAppNotificationOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  /**
+   * Define configuração persistida carregada do cofre local (`userData`),
+   * mantendo compatibilidade com overrides em memória da sessão.
+   */
+  public setPersistentConfig(config: Partial<WhatsAppConfig> | null): void {
+    this.sessionConfig = null;
+    if (!config) {
+      this.persistentConfig = null;
+      return;
+    }
+
+    const base = this.readEnvConfig();
+    this.persistentConfig = {
+      provider: this.normalizeProvider(config.provider ?? base.provider),
+      apiUrl: (config.apiUrl ?? base.apiUrl).trim(),
+      apiToken: (config.apiToken ?? base.apiToken).trim(),
+      phoneNumberId: (config.phoneNumberId ?? base.phoneNumberId).trim(),
+      instanceName: (config.instanceName ?? base.instanceName).trim()
+    };
   }
 
   /**
@@ -47,7 +69,7 @@ export class WhatsAppNotificationService {
       return;
     }
 
-    const base = this.readEnvConfig();
+    const base = this.persistentConfig ?? this.readEnvConfig();
     this.sessionConfig = {
       provider: this.normalizeProvider(config.provider ?? base.provider),
       apiUrl: (config.apiUrl ?? base.apiUrl).trim(),
@@ -411,7 +433,7 @@ export class WhatsAppNotificationService {
 
   private resolveConfig(override?: Partial<WhatsAppConfig>): WhatsAppConfig {
     const envConfig = this.readEnvConfig();
-    const base = this.sessionConfig ?? envConfig;
+    const base = this.sessionConfig ?? this.persistentConfig ?? envConfig;
 
     return {
       provider: this.normalizeProvider(override?.provider ?? base.provider),

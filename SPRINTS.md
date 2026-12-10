@@ -254,3 +254,65 @@
 - `PLAYER` acessa a cena ativa da campanha, visualiza apenas tokens visíveis, move exclusivamente seus próprios tokens e utiliza régua/ping.
 - Interface responsiva sem rolagem horizontal em `1024×700`, `1280×800` e `1360×860+`.
 - Todos os builds (`npm run build`) e testes (`npm test`) aprovados sem regressões.
+
+---
+
+## 🔐 Ciclo 3 — Configuração Dinâmica de Chaves e Provedores de APIs pela Interface
+
+> **Objetivo:** Permitir que o Mestre (`DM`) cadastre, atualize, teste e remova chaves e provedores de APIs diretamente pela interface do aplicativo, sem editar código ou `.env`, com armazenamento local criptografado (`safeStorage` em `userData`) e sigilo total no *Renderer*.
+
+---
+
+### ✅ Parte 1 (Sprint APIs 1) — Cofre Seguro (`ApiConfigService`), Contratos e Serviços Back-end (Concluída)
+
+**Objetivo:** Estruturar os contratos compartilhados, validação de entrada, cofre local criptografado no *Main* e atualização dinâmica em tempo real dos serviços de API sem necessidade de reiniciar o aplicativo.
+
+#### Escopo de Tarefas
+1. **Contratos de Tipos (`src/shared/types.ts`):**
+   - Criar `ApiConfigSource`, `ApiResetScope`, `FreesoundIntegrationConfigDTO`, `WhatsAppIntegrationConfigDTO`, `TranslationIntegrationConfigDTO`, `ApiIntegrationsConfigDTO` e `ApiIntegrationsUpdateInput`.
+2. **Validação e Cofre Seguro (`src/services/ValidationService.ts`, `src/services/ApiConfigService.ts`):**
+   - Implementar validadores `validateApiIntegrationsUpdateInput` e `validateApiResetScope`.
+   - Criar `ApiConfigService` com persistência em `userData/api-credentials.json`, criptografia via Electron `safeStorage` (com adaptador injetável para testes), mascaramento de segredos, precedência `App > .env > Não configurado` e reset seletivo/total.
+3. **Serviços Dinâmicos (`src/services/FreesoundApiService.ts`, `src/services/WhatsAppNotificationService.ts`, `src/services/TranslationApiService.ts`):**
+   - Adicionar `setApiKey(...)` em `FreesoundApiService`, `setPersistentConfig(...)` em `WhatsAppNotificationService` e `setContactEmail(...)` em `TranslationApiService`.
+
+#### Critérios de Aceitação da Parte 1
+- Segredos nunca são retornados em texto puro pelo `ApiConfigService.getMaskedConfig()`.
+- `npm run build` compila sem erros após a conclusão da Parte 1.
+
+---
+
+### 🔄 Parte 2 (Sprint APIs 2) — Ponte Electron (`MainApplication`, `IpcController`, `preload`) e `ApiClient` (Em execução)
+
+**Objetivo:** Integrar o `ApiConfigService` ao ciclo de vida do Electron, expor os handlers IPC restritos ao perfil `DM`, sincronizar os serviços em tempo real ao salvar/resetar e adicionar wrappers tipados no `ApiClient`.
+
+#### Escopo de Tarefas
+1. **Inicialização no Main (`src/main/MainApplication.ts`):**
+   - Instanciar `ApiConfigService` com `app.getPath('userData')` e `safeStorage`, carregar segredos salvos na inicialização e aplicar em `FreesoundApiService`, `WhatsAppNotificationService` e `TranslationApiService`.
+2. **IPC e Preload (`src/main/IpcController.ts`, `src/main/preload.ts`, `src/shared/ipcChannels.ts`):**
+   - Registrar `API_CONFIG_GET`, `API_CONFIG_SAVE` e `API_CONFIG_RESET` (restritos a `DM`) e expor métodos tipados em `DndDesktopBridge` / `window.dndApi.apis`.
+3. **Cliente Renderer (`src/renderer/services/ApiClient.ts`):**
+   - Adicionar `getIntegrationsConfig()`, `saveIntegrationsConfig(...)` e `resetIntegrationsConfig(...)`.
+
+#### Critérios de Aceitação da Parte 2
+- Usuário `PLAYER` recebe erro de autorização ao tentar consultar ou alterar chaves de API.
+- `npm run build` compila sem erros após a conclusão da Parte 2.
+
+---
+
+### ⏳ Parte 3 (Sprint APIs 3) — Interface VTT (`SettingsView` e `ApisView`), Testes Automatizados e Validação Final (Pendente)
+
+**Objetivo:** Disponibilizar formulários intuitivos e seguros na interface para cadastro/remoção de chaves sem abrir o código, validar com testes automatizados e executar verificação completa.
+
+#### Escopo de Tarefas
+1. **Configurações Persistentes (`src/renderer/views/SettingsView.ts`):**
+   - Criar card **"Chaves & Provedores de APIs (Salvos no Dispositivo)"** (exclusivo `DM`) para gerenciar Freesound API Key (com mostrar/ocultar e badge de origem), WhatsApp API persistente e e-mail opcional do MyMemory, além de botão **"Restaurar Padrões (.env)"**.
+2. **Configuração Rápida no Hub de APIs (`src/renderer/views/ApisView.ts`):**
+   - Adicionar painel inline **"Configurar Chave"** no card da Freesound API para colar/salvar a chave e testar imediatamente, além de badges claros nas APIs públicas sem chave.
+3. **Testes e Validação (`src/tests/runAllTests.ts`):**
+   - Adicionar testes unitários de criptografia/persistência, precedência `App > .env`, mascaramento, reset, validação de entradas e troca dinâmica da chave no `FreesoundApiService`.
+   - Validar com `npm run build` e `npm test`.
+
+#### Critérios de Aceitação da Parte 3
+- Mestre (`DM`) configura Freesound e WhatsApp pela interface, testa imediatamente e mantém tudo salvo após reiniciar o aplicativo.
+- `npm run build` e `npm test` aprovados sem regressões.

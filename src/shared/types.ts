@@ -425,3 +425,40 @@ export interface VttAssetImportResult {
   fileName: string;
   storedPath: string;
 }
+
+export type ApiConfigSource = 'app' | 'env' | 'none';
+export type ApiResetScope = 'all' | 'freesound' | 'whatsapp' | 'translation';
+
+export interface FreesoundIntegrationConfigDTO {
+  configured: boolean;
+  maskedApiKey: string;
+  source: ApiConfigSource;
+}
+
+export interface WhatsAppIntegrationConfigDTO {
+  provider: WhatsAppProvider;
+  apiUrl: string;
+  hasToken: boolean;
+  maskedApiToken: string;
+  phoneNumberId: string;
+  instanceName: string;
+  source: ApiConfigSource;
+}
+
+export interface TranslationIntegrationConfigDTO {
+  contactEmail: string;
+  source: ApiConfigSource;
+}
+
+export interface ApiIntegrationsConfigDTO {
+  encryptionProtected: boolean;
+  freesound: FreesoundIntegrationConfigDTO;
+  whatsapp: WhatsAppIntegrationConfigDTO;
+  translation: TranslationIntegrationConfigDTO;
+}
+
+export interface ApiIntegrationsUpdateInput {
+  freesoundApiKey?: string;
+  whatsapp?: Partial<WhatsAppConfig>;
+  translationContactEmail?: string;
+}

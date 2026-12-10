@@ -29,7 +29,7 @@ const DEFAULT_FREESOUND_TIMEOUT_MS = 10_000;
  */
 export class FreesoundApiService {
   private readonly baseUrl = 'https://freesound.org/apiv2';
-  private readonly apiKey: string | undefined;
+  private apiKey: string | undefined;
   private readonly timeoutMs: number;
 
   constructor(
@@ -38,6 +38,11 @@ export class FreesoundApiService {
   ) {
     this.apiKey = apiKey;
     this.timeoutMs = timeoutMs;
+  }
+
+  public setApiKey(apiKey: string | undefined): void {
+    const clean = apiKey?.trim();
+    this.apiKey = clean ? clean : undefined;
   }
 
   public isConfigured(): boolean {

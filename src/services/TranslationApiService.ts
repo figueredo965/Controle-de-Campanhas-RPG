@@ -36,7 +36,7 @@ export class TranslationApiService {
   private readonly timeoutMs: number;
   private readonly maxChunkLength: number;
   private readonly cacheTtlMs: number;
-  private readonly contactEmail?: string;
+  private contactEmail?: string;
   private readonly fullTextCache = new Map<string, CacheEntry>();
   private readonly chunkCache = new Map<string, string>();
 
@@ -46,6 +46,11 @@ export class TranslationApiService {
     this.maxChunkLength = Math.max(50, options.maxChunkLength ?? DEFAULT_MAX_CHUNK_LENGTH);
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
     this.contactEmail = options.contactEmail;
+  }
+
+  public setContactEmail(email: string | undefined): void {
+    const clean = email?.trim();
+    this.contactEmail = clean ? clean : undefined;
   }
 
   /**
