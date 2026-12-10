@@ -23,9 +23,6 @@ interface StoredSecret {
 interface StoredWhatsAppRecord {
   provider?: WhatsAppProvider;
   apiUrl?: string;
-  apiToken?: StoredSecret;
-  phoneNumberId?: string;
-  instanceName?: string;
 }
 
 interface StoredApiConfigFile {
@@ -48,8 +45,6 @@ export interface ApiConfigServiceOptions {
 }
 
 const VALID_WHATSAPP_PROVIDERS: readonly WhatsAppProvider[] = [
-  'cloud_api',
-  'evolution',
   'callmebot',
   'link_only'
 ];
@@ -86,13 +81,9 @@ export class ApiConfigService {
     const appWa = this.stored.whatsapp;
     const hasAppWhatsAppOverride = Boolean(appWa && this.hasAnyWhatsAppField(appWa));
 
-    const appWaToken = this.unwrapSecret(appWa?.apiToken);
     const whatsapp: WhatsAppConfig = {
       provider: this.normalizeProvider(appWa?.provider ?? envWa.provider),
-      apiUrl: (appWa?.apiUrl ?? envWa.apiUrl).trim(),
-      apiToken: (appWaToken || envWa.apiToken).trim(),
-      phoneNumberId: (appWa?.phoneNumberId ?? envWa.phoneNumberId).trim(),
-      instanceName: (appWa?.instanceName ?? envWa.instanceName).trim()
+      apiUrl: (appWa?.apiUrl ?? envWa.apiUrl).trim()
     };
 
     const envEmail = (process.env.MYMEMORY_CONTACT_EMAIL ?? '').trim();
@@ -128,11 +119,7 @@ export class ApiConfigService {
     const effective = this.loadEffectiveSecrets();
     const waHasApp = Boolean(appWa && this.hasAnyWhatsAppField(appWa));
     const waHasEnv = Boolean(
-      envWa.provider !== 'link_only' ||
-        envWa.apiUrl ||
-        envWa.apiToken ||
-        envWa.phoneNumberId ||
-        envWa.instanceName
+      (process.env.WHATSAPP_PROVIDER ?? '').trim() || envWa.apiUrl
     );
     const whatsappSource: ApiConfigSource = waHasApp ? 'app' : waHasEnv ? 'env' : 'none';
 
@@ -150,10 +137,6 @@ export class ApiConfigService {
       whatsapp: {
         provider: effective.whatsapp.provider,
         apiUrl: effective.whatsapp.apiUrl,
-        hasToken: effective.whatsapp.apiToken.length > 0,
-        maskedApiToken: this.maskSecret(effective.whatsapp.apiToken),
-        phoneNumberId: effective.whatsapp.phoneNumberId,
-        instanceName: effective.whatsapp.instanceName,
         source: whatsappSource
       },
       translation: {
@@ -187,18 +170,6 @@ export class ApiConfigService {
       }
       if (input.whatsapp.apiUrl !== undefined) {
         currentWa.apiUrl = input.whatsapp.apiUrl.trim();
-      }
-      if (input.whatsapp.apiToken !== undefined) {
-        const cleanToken = input.whatsapp.apiToken.trim();
-        if (cleanToken && !cleanToken.includes('****')) {
-          currentWa.apiToken = this.wrapSecret(cleanToken);
-        }
-      }
-      if (input.whatsapp.phoneNumberId !== undefined) {
-        currentWa.phoneNumberId = input.whatsapp.phoneNumberId.trim();
-      }
-      if (input.whatsapp.instanceName !== undefined) {
-        currentWa.instanceName = input.whatsapp.instanceName.trim();
       }
       this.stored.whatsapp = currentWa;
     }
@@ -301,25 +272,18 @@ export class ApiConfigService {
   private readEnvWhatsApp(): WhatsAppConfig {
     return {
       provider: this.normalizeProvider(process.env.WHATSAPP_PROVIDER),
-      apiUrl: (process.env.WHATSAPP_API_URL ?? '').trim(),
-      apiToken: (process.env.WHATSAPP_API_TOKEN ?? '').trim(),
-      phoneNumberId: (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim(),
-      instanceName: (process.env.WHATSAPP_INSTANCE ?? '').trim()
+      apiUrl: (process.env.WHATSAPP_API_URL ?? '').trim()
     };
   }
 
   private hasAnyWhatsAppField(record: StoredWhatsAppRecord): boolean {
     return Boolean(
-      record.provider !== undefined ||
-        (record.apiUrl ?? '').trim() ||
-        record.apiToken?.value ||
-        (record.phoneNumberId ?? '').trim() ||
-        (record.instanceName ?? '').trim()
+      record.provider !== undefined || (record.apiUrl ?? '').trim()
     );
   }
 
   private normalizeProvider(value?: string): WhatsAppProvider {
     const candidate = (value ?? '').trim().toLowerCase() as WhatsAppProvider;
-    return VALID_WHATSAPP_PROVIDERS.includes(candidate) ? candidate : 'link_only';
+    return VALID_WHATSAPP_PROVIDERS.includes(candidate) ? candidate : 'callmebot';
   }
 }

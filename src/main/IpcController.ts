@@ -582,33 +582,6 @@ export class IpcController {
             true
           );
         }
-        if (config.apiToken !== undefined) {
-          const cleanToken = this.deps.validationService.sanitizeText(
-            config.apiToken,
-            500,
-            'Token da API WhatsApp',
-            true
-          );
-          if (cleanToken && !cleanToken.includes('****')) {
-            sanitizedConfig.apiToken = cleanToken;
-          }
-        }
-        if (config.phoneNumberId !== undefined) {
-          sanitizedConfig.phoneNumberId = this.deps.validationService.sanitizeText(
-            config.phoneNumberId,
-            80,
-            'Phone Number ID',
-            true
-          );
-        }
-        if (config.instanceName !== undefined) {
-          sanitizedConfig.instanceName = this.deps.validationService.sanitizeText(
-            config.instanceName,
-            80,
-            'Nome da instância',
-            true
-          );
-        }
 
         this.deps.whatsAppNotificationService.setSessionConfig(sanitizedConfig);
         return this.deps.whatsAppNotificationService.getMaskedConfig();
@@ -669,16 +642,28 @@ export class IpcController {
           );
 
         const results = await this.deps.whatsAppNotificationService.sendReminders(
-          activePlayers,
+          activePlayers.map((player) => ({
+            id: player.playerId,
+            playerId: player.playerId,
+            playerName: player.playerName,
+            whatsappPhone: player.whatsappPhone,
+            callmebotApiKey: player.callmebotApiKey ?? null
+          })),
           finalMessage
         );
 
         let hasSuccessfulDispatch = false;
         for (const result of results) {
-          if (result.status === 'SENT' || result.status === 'LINK_GENERATED') {
+          if (
+            result.status === 'SENT' ||
+            result.status === 'FALLBACK' ||
+            result.status === 'LINK_GENERATED'
+          ) {
             hasSuccessfulDispatch = true;
           }
 
+          const providerLabel =
+            result.providerUsed ?? (result.status === 'SENT' ? 'CALLMEBOT' : 'WA_ME_FALLBACK');
           await this.deps.notificationLogRepository.create({
             campaignId,
             playerId: result.playerId > 0 ? result.playerId : null,
@@ -687,7 +672,7 @@ export class IpcController {
             recipientPhone: result.phone,
             message: finalMessage,
             status: result.status,
-            responseInfo: `${result.provider}: ${result.detail}`
+            responseInfo: `${providerLabel}: ${result.detail}`
           });
         }
 
@@ -1288,7 +1273,6 @@ export class IpcController {
       let message = error.message;
       const secrets = [
         process.env.DB_PASSWORD,
-        process.env.WHATSAPP_API_TOKEN,
         process.env.FREESOUND_API_KEY
       ];
       for (const secret of secrets) {

@@ -3,7 +3,7 @@ export type CampaignStatus = 'PLANEJAMENTO' | 'ATIVA' | 'PAUSADA' | 'CONCLUIDA';
 export type SessionStatus = 'AGENDADA' | 'CONCLUIDA';
 export type EntityType = 'MONSTER' | 'NPC';
 export type DndSearchCategory = 'monsters' | 'spells' | 'equipment';
-export type WhatsAppProvider = 'cloud_api' | 'evolution' | 'callmebot' | 'link_only';
+export type WhatsAppProvider = 'callmebot' | 'link_only';
 
 export interface IpcResult<T = void> {
   success: boolean;
@@ -240,9 +240,6 @@ export interface TranslationResult {
 export interface WhatsAppConfig {
   provider: WhatsAppProvider;
   apiUrl: string;
-  apiToken: string;
-  phoneNumberId: string;
-  instanceName: string;
 }
 
 export interface WhatsAppSendResult {
@@ -443,10 +440,6 @@ export interface FreesoundIntegrationConfigDTO {
 export interface WhatsAppIntegrationConfigDTO {
   provider: WhatsAppProvider;
   apiUrl: string;
-  hasToken: boolean;
-  maskedApiToken: string;
-  phoneNumberId: string;
-  instanceName: string;
   source: ApiConfigSource;
 }
 

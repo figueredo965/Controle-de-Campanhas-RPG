@@ -43,14 +43,14 @@ async function runApiSmokeTest(): Promise<void> {
     `[RF11 OK] Open-Meteo (${atmosphere.locationName}): ${atmosphere.temperatureC}°C, ${atmosphere.weatherDescriptionPt} | Moedas: ${coins.totalGold} GP`
   );
 
-  // 4. RF10 - API de Notificações WhatsApp (normalização, máscara de segredo e geração wa.me)
-  const whatsappApi = new WhatsAppNotificationService();
+  // 4. RF10 - API de Notificações WhatsApp (normalização, fallback e geração wa.me)
+  const whatsappApi = new WhatsAppNotificationService({ batchDelayMs: 0 });
   const normalized = whatsappApi.normalizePhone('(41) 99999-8888');
   assert.strictEqual(normalized, '5541999998888');
 
-  whatsappApi.setSessionConfig({ provider: 'link_only', apiToken: 'super-secret-token-1234' });
-  const masked = whatsappApi.getMaskedConfig();
-  assert(!masked.apiToken.includes('super-secret'), 'Token do WhatsApp não foi mascarado!');
+  whatsappApi.setSessionConfig({ provider: 'link_only' });
+  const cfg = whatsappApi.getMaskedConfig();
+  assert.strictEqual(cfg.provider, 'link_only');
 
   const message = whatsappApi.buildSessionReminderMessage(
     'A Maldição de Strahd',

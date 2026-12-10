@@ -35,8 +35,6 @@ const VALID_API_RESET_SCOPES: readonly ApiResetScope[] = [
   'translation'
 ];
 const VALID_WHATSAPP_PROVIDERS: readonly WhatsAppProvider[] = [
-  'cloud_api',
-  'evolution',
   'callmebot',
   'link_only'
 ];
@@ -865,36 +863,6 @@ export class ValidationService {
         } else {
           waValidated.apiUrl = '';
         }
-      }
-
-      if (rawWa.apiToken !== undefined) {
-        const cleanToken = this.sanitizeText(
-          rawWa.apiToken,
-          500,
-          'Token da API WhatsApp',
-          true
-        );
-        if (cleanToken && !cleanToken.includes('****')) {
-          waValidated.apiToken = cleanToken;
-        }
-      }
-
-      if (rawWa.phoneNumberId !== undefined) {
-        waValidated.phoneNumberId = this.sanitizeText(
-          rawWa.phoneNumberId,
-          80,
-          'Phone Number ID',
-          true
-        );
-      }
-
-      if (rawWa.instanceName !== undefined) {
-        waValidated.instanceName = this.sanitizeText(
-          rawWa.instanceName,
-          80,
-          'Nome da instância',
-          true
-        );
       }
 
       if (Object.keys(waValidated).length > 0) {

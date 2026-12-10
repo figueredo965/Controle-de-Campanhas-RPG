@@ -455,7 +455,7 @@ export class SettingsView {
     trBox.appendChild(emailIn);
     form.appendChild(trBox);
 
-    // 3. WhatsApp API (RF10 - Persistente)
+    // 3. WhatsApp API (RF10 — CallMeBot por jogador + fallback wa.me)
     const waBox = DomHelper.createElement('div', { className: 'vtt-subcard p-3' });
     const waSource = cfg?.whatsapp.source ?? 'none';
     waBox.appendChild(
@@ -464,11 +464,11 @@ export class SettingsView {
         children: [
           DomHelper.createElement('strong', {
             className: 'small text-gold vtt-card-row-content',
-            text: 'WhatsApp API (RF10 — Persistente)'
+            text: 'Notificações WhatsApp (RF10 — CallMeBot + wa.me)'
           }),
           DomHelper.createElement('span', {
             className: 'vtt-badge vtt-badge-neutral',
-            text: waSource === 'none' ? 'Padrão wa.me' : DomHelper.formatApiSourceLabel(waSource)
+            text: waSource === 'none' ? 'Padrão CallMeBot' : DomHelper.formatApiSourceLabel(waSource)
           })
         ]
       })
@@ -477,13 +477,11 @@ export class SettingsView {
     const waGrid = DomHelper.createElement('div', { className: 'row g-2' });
     const provSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
     for (const [val, label] of [
-      ['link_only', 'Apenas links oficiais wa.me (sem token)'],
-      ['cloud_api', 'Meta WhatsApp Cloud API'],
-      ['evolution', 'Evolution API'],
-      ['callmebot', 'CallMeBot API']
+      ['callmebot', 'CallMeBot (WhatsApp Automático + Fallback wa.me)'],
+      ['link_only', 'Somente Links Manuais (wa.me)']
     ] as const) {
       const opt = DomHelper.createElement('option', { text: label, attrs: { value: val } });
-      if ((cfg?.whatsapp.provider ?? 'link_only') === val) {
+      if ((cfg?.whatsapp.provider ?? 'callmebot') === val) {
         opt.selected = true;
       }
       provSelect.appendChild(opt);
@@ -491,28 +489,13 @@ export class SettingsView {
 
     const urlIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
-      attrs: { type: 'text', maxlength: '300', placeholder: 'URL da API (opcional para link_only/cloud_api)' }
+      attrs: {
+        type: 'text',
+        maxlength: '300',
+        placeholder: 'Opcional (padrão: https://api.callmebot.com/whatsapp.php)'
+      }
     });
     urlIn.value = cfg?.whatsapp.apiUrl ?? '';
-
-    const waSecret = DomHelper.createSecretInputGroup({
-      placeholder: cfg?.whatsapp.maskedApiToken
-        ? `Token atual: ${cfg.whatsapp.maskedApiToken}`
-        : 'API Token / Key',
-      maxLength: 500
-    });
-
-    const phoneIdIn = DomHelper.createElement('input', {
-      className: 'form-control form-control-sm',
-      attrs: { type: 'text', maxlength: '80', placeholder: 'Phone Number ID (Meta Cloud)' }
-    });
-    phoneIdIn.value = cfg?.whatsapp.phoneNumberId ?? '';
-
-    const instanceIn = DomHelper.createElement('input', {
-      className: 'form-control form-control-sm',
-      attrs: { type: 'text', maxlength: '80', placeholder: 'Instância (Evolution API)' }
-    });
-    instanceIn.value = cfg?.whatsapp.instanceName ?? '';
 
     const wrap = (lbl: string, el: HTMLElement, colClass: string): HTMLElement => {
       const c = DomHelper.createElement('div', { className: colClass });
@@ -521,13 +504,16 @@ export class SettingsView {
     };
 
     waGrid.append(
-      wrap('Provedor', provSelect, 'col-12'),
-      wrap('API URL', urlIn, 'col-12 col-md-6'),
-      wrap('Token / API Key', waSecret.group, 'col-12 col-md-6'),
-      wrap('Phone Number ID', phoneIdIn, 'col-12 col-md-6'),
-      wrap('Instância', instanceIn, 'col-12 col-md-6')
+      wrap('Provedor de Notificação', provSelect, 'col-12 col-md-6'),
+      wrap('Endpoint CallMeBot (Opcional)', urlIn, 'col-12 col-md-6')
     );
     waBox.appendChild(waGrid);
+    waBox.appendChild(
+      DomHelper.createElement('div', {
+        className: 'xsmall vtt-muted mt-2',
+        text: 'A CallMeBot API Key é individual por jogador e deve ser cadastrada no perfil de cada jogador em "Jogadores". Quem ainda não tiver chave receberá um link manual wa.me.'
+      })
+    );
     form.appendChild(waBox);
 
     const actions = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2' });
@@ -565,10 +551,7 @@ export class SettingsView {
             translationContactEmail: emailIn.value.trim(),
             whatsapp: {
               provider: provSelect.value as WhatsAppProvider,
-              apiUrl: urlIn.value.trim(),
-              apiToken: waSecret.input.value.trim() || undefined,
-              phoneNumberId: phoneIdIn.value.trim(),
-              instanceName: instanceIn.value.trim()
+              apiUrl: urlIn.value.trim()
             }
           });
           DomHelper.showToast('Chaves e configurações de APIs salvas e ativadas!', 'success');

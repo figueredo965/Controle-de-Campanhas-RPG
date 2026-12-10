@@ -567,12 +567,48 @@ async function testAuthAndWhatsAppSecurity(): Promise<void> {
   });
   assert.strictEqual(loginSession.user.email, 'mestre@teste.com');
 
-  // WhatsApp security checks
-  const wa = new WhatsAppNotificationService();
-  wa.setSessionConfig({ provider: 'cloud_api', apiToken: 'tok_segredo_super_confidencial_9988' });
-  const masked = wa.getMaskedConfig();
-  assert(!masked.apiToken.includes('confidencial'));
-  assert(masked.apiToken.endsWith('9988'));
+  // WhatsApp CallMeBot + fallback wa.me security & behavior checks
+  let capturedUrl = '';
+  const fakeFetch: typeof fetch = async (input) => {
+    capturedUrl = String(input);
+    const parsed = new URL(capturedUrl);
+    const key = parsed.searchParams.get('apikey');
+    if (key === 'KEY_OK_9988') {
+      return new Response('<p>Message queued for delivery</p>', { status: 200 });
+    }
+    if (key === 'KEY_BAD_7766') {
+      return new Response('ERROR: APIKey is invalid for KEY_BAD_7766', { status: 400 });
+    }
+    throw new Error(`Falha de rede para apikey=${key}`);
+  };
+
+  const wa = new WhatsAppNotificationService({ batchDelayMs: 0, fetchFn: fakeFetch });
+  assert.strictEqual(wa.normalizePhone('(19) 99999-8888'), '5519999998888');
+
+  const dispatchResults = await wa.sendReminders(
+    [
+      { id: 1, name: 'Elara', whatsappPhone: '(19) 99999-8888', callmebotApiKey: 'KEY_OK_9988' },
+      { id: 2, name: 'Braum', whatsappPhone: '(19) 98888-7777', callmebotApiKey: null },
+      { id: 3, name: 'Kael', whatsappPhone: '(19) 97777-6666', callmebotApiKey: 'KEY_BAD_7766' },
+      { id: 4, name: 'Lyra', whatsappPhone: '(19) 96666-5555', callmebotApiKey: 'KEY_NET_5544' }
+    ],
+    'Sessão confirmada sexta às 20h!',
+    { provider: 'callmebot' }
+  );
+
+  assert.strictEqual(dispatchResults.length, 4);
+  assert.strictEqual(dispatchResults[0].status, 'SENT');
+  assert.strictEqual(dispatchResults[0].providerUsed, 'CALLMEBOT');
+  assert.strictEqual(dispatchResults[1].status, 'FALLBACK');
+  assert.strictEqual(dispatchResults[1].providerUsed, 'WA_ME_FALLBACK');
+  assert(dispatchResults[1].waMeUrl.startsWith('https://wa.me/5519988887777?text='));
+  assert.strictEqual(dispatchResults[2].status, 'FAILED');
+  assert(!dispatchResults[2].detail.includes('KEY_BAD_7766'), 'API Key não pode vazar no detalhe!');
+  assert.strictEqual(dispatchResults[3].status, 'FAILED');
+  assert(!dispatchResults[3].detail.includes('KEY_NET_5544'), 'API Key não pode vazar em exceções!');
+  const builtSampleUrl = wa.buildCallMeBotUrl('5519999998888', 'Teste', 'KEY_OK_9988');
+  assert(builtSampleUrl.includes('phone=5519999998888'));
+  assert(!builtSampleUrl.includes('phone=%2B'));
 
   // Freesound unconfigured + dynamic key update check
   const freesound = new FreesoundApiService('');
@@ -603,16 +639,14 @@ function testApiConfigSecurity(): void {
     freesoundApiKey: '  fs_key_1234567890  ',
     translationContactEmail: 'mestre@campanha.com',
     whatsapp: {
-      provider: 'evolution',
-      apiUrl: 'https://evo.exemplo.com/',
-      apiToken: '****9988',
-      instanceName: 'mesa-principal'
+      provider: 'callmebot',
+      apiUrl: 'https://api.callmebot.com/whatsapp.php/'
     }
   });
   assert.strictEqual(validUpdate.freesoundApiKey, 'fs_key_1234567890');
   assert.strictEqual(validUpdate.translationContactEmail, 'mestre@campanha.com');
-  assert.strictEqual(validUpdate.whatsapp?.apiUrl, 'https://evo.exemplo.com');
-  assert.strictEqual(validUpdate.whatsapp?.apiToken, undefined, 'Máscara **** não deve sobrescrever token real');
+  assert.strictEqual(validUpdate.whatsapp?.provider, 'callmebot');
+  assert.strictEqual(validUpdate.whatsapp?.apiUrl, 'https://api.callmebot.com/whatsapp.php');
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-api-cfg-'));
   const prevFsEnv = process.env.FREESOUND_API_KEY;
@@ -641,9 +675,8 @@ function testApiConfigSecurity(): void {
     const saved = cfgService.saveConfig({
       freesoundApiKey: 'app_secret_key_ABCD1234',
       whatsapp: {
-        provider: 'cloud_api',
-        apiToken: 'wa_token_secret_5678',
-        phoneNumberId: '123456'
+        provider: 'link_only',
+        apiUrl: 'https://api.callmebot.com/whatsapp.php'
       },
       translationContactEmail: 'dm@mesa.rpg'
     });
@@ -651,17 +684,16 @@ function testApiConfigSecurity(): void {
     assert(!saved.freesound.maskedApiKey.includes('secret'));
     assert(saved.freesound.maskedApiKey.endsWith('1234'));
     assert.strictEqual(saved.whatsapp.source, 'app');
-    assert(saved.whatsapp.maskedApiToken.endsWith('5678'));
+    assert.strictEqual(saved.whatsapp.provider, 'link_only');
     assert.strictEqual(saved.translation.source, 'app');
 
     const rawJson = fs.readFileSync(filePath, 'utf8');
     assert(!rawJson.includes('app_secret_key_ABCD1234'), 'Chave não pode ficar em texto puro no arquivo!');
-    assert(!rawJson.includes('wa_token_secret_5678'), 'Token não pode ficar em texto puro no arquivo!');
 
     const reloaded = new ApiConfigService({ storageFilePath: filePath, cryptoAdapter: fakeCrypto });
     const resolved = reloaded.loadEffectiveSecrets();
     assert.strictEqual(resolved.freesoundApiKey, 'app_secret_key_ABCD1234');
-    assert.strictEqual(resolved.whatsapp.apiToken, 'wa_token_secret_5678');
+    assert.strictEqual(resolved.whatsapp.provider, 'link_only');
     assert.strictEqual(resolved.translationContactEmail, 'dm@mesa.rpg');
 
     const afterResetFs = reloaded.resetConfig('freesound');

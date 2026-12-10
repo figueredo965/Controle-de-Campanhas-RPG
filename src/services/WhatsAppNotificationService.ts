@@ -10,33 +10,35 @@ export interface WhatsAppRecipient {
   name?: string;
   playerName?: string;
   whatsappPhone: string;
+  callmebotApiKey?: string | null;
 }
 
 export interface WhatsAppNotificationOptions {
   timeoutMs?: number;
+  batchDelayMs?: number;
+  fetchFn?: typeof fetch;
 }
 
-const DEFAULT_TIMEOUT_MS = 10_000;
-const DEFAULT_CLOUD_API_URL = 'https://graph.facebook.com/v20.0';
+const DEFAULT_TIMEOUT_MS = 12_000;
+const DEFAULT_BATCH_DELAY_MS = 1_200;
 const DEFAULT_CALLMEBOT_URL = 'https://api.callmebot.com/whatsapp.php';
-const VALID_PROVIDERS: readonly WhatsAppProvider[] = [
-  'cloud_api',
-  'evolution',
-  'callmebot',
-  'link_only'
-];
+const VALID_PROVIDERS: readonly WhatsAppProvider[] = ['callmebot', 'link_only'];
 
 /**
  * Serviço POO para envio de lembretes automáticos via WhatsApp aos jogadores da campanha.
- * Suporta Meta Cloud API, Evolution API, CallMeBot e geração segura de links wa.me.
+ * Opera exclusivamente com CallMeBot API (por jogador) e fallback de link oficial wa.me.
  */
 export class WhatsAppNotificationService {
   private readonly timeoutMs: number;
+  private readonly batchDelayMs: number;
+  private readonly fetchFn: typeof fetch;
   private sessionConfig: WhatsAppConfig | null = null;
   private persistentConfig: WhatsAppConfig | null = null;
 
   constructor(options: WhatsAppNotificationOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.batchDelayMs = options.batchDelayMs ?? DEFAULT_BATCH_DELAY_MS;
+    this.fetchFn = options.fetchFn ?? fetch;
   }
 
   /**
@@ -53,15 +55,12 @@ export class WhatsAppNotificationService {
     const base = this.readEnvConfig();
     this.persistentConfig = {
       provider: this.normalizeProvider(config.provider ?? base.provider),
-      apiUrl: (config.apiUrl ?? base.apiUrl).trim(),
-      apiToken: (config.apiToken ?? base.apiToken).trim(),
-      phoneNumberId: (config.phoneNumberId ?? base.phoneNumberId).trim(),
-      instanceName: (config.instanceName ?? base.instanceName).trim()
+      apiUrl: (config.apiUrl ?? base.apiUrl).trim()
     };
   }
 
   /**
-   * Armazena configuração customizada de WhatsApp apenas em memória de sessão (sem persistir tokens).
+   * Armazena configuração customizada de WhatsApp apenas em memória de sessão.
    */
   public setSessionConfig(config: Partial<WhatsAppConfig> | null): void {
     if (!config) {
@@ -72,26 +71,19 @@ export class WhatsAppNotificationService {
     const base = this.persistentConfig ?? this.readEnvConfig();
     this.sessionConfig = {
       provider: this.normalizeProvider(config.provider ?? base.provider),
-      apiUrl: (config.apiUrl ?? base.apiUrl).trim(),
-      apiToken: (config.apiToken ?? base.apiToken).trim(),
-      phoneNumberId: (config.phoneNumberId ?? base.phoneNumberId).trim(),
-      instanceName: (config.instanceName ?? base.instanceName).trim()
+      apiUrl: (config.apiUrl ?? base.apiUrl).trim()
     };
   }
 
   /**
-   * Retorna a configuração efetiva com o token mascarado para exibição segura na interface/logs.
+   * Retorna a configuração efetiva para exibição segura na interface/logs.
    */
   public getMaskedConfig(): WhatsAppConfig {
-    const effective = this.resolveConfig();
-    return {
-      ...effective,
-      apiToken: this.maskSecret(effective.apiToken)
-    };
+    return { ...this.resolveConfig() };
   }
 
   /**
-   * Normaliza telefone brasileiro/internacional para dígitos E.164 (sem o '+').
+   * Normaliza telefone brasileiro/internacional para apenas dígitos E.164 (sem o '+').
    * Remove símbolos, remove prefixo 00/0 inicial e adiciona DDI 55 quando possuir 10 ou 11 dígitos.
    */
   public normalizePhone(rawPhone: string): string {
@@ -138,6 +130,23 @@ export class WhatsAppNotificationService {
   }
 
   /**
+   * Monta a URL oficial da CallMeBot API com URLSearchParams e telefone apenas em dígitos.
+   */
+  public buildCallMeBotUrl(
+    normalizedDigits: string,
+    message: string,
+    apiKey: string,
+    customApiUrl?: string
+  ): string {
+    const baseUrl = (customApiUrl || DEFAULT_CALLMEBOT_URL).trim();
+    const url = new URL(baseUrl);
+    url.searchParams.set('phone', normalizedDigits);
+    url.searchParams.set('text', message);
+    url.searchParams.set('apikey', apiKey.trim());
+    return url.toString();
+  }
+
+  /**
    * Monta a mensagem padronizada de lembrete de sessão de D&D em português.
    */
   public buildSessionReminderMessage(
@@ -163,8 +172,8 @@ export class WhatsAppNotificationService {
   }
 
   /**
-   * Envia (ou gera links wa.me para) os lembretes aos jogadores informados,
-   * tratando falhas individualmente por destinatário sem expor credenciais.
+   * Envia via CallMeBot (por jogador) ou gera fallback wa.me individualmente,
+   * respeitando cadência entre disparos em lote e sem nunca expor a apikey em erros/logs.
    */
   public async sendReminders(
     players: WhatsAppRecipient[],
@@ -178,6 +187,7 @@ export class WhatsAppNotificationService {
 
     const effectiveConfig = this.resolveConfig(configOverride);
     const results: WhatsAppSendResult[] = [];
+    let callMeBotDispatchesCount = 0;
 
     for (const player of players) {
       const playerId = player.playerId ?? player.id ?? 0;
@@ -191,6 +201,7 @@ export class WhatsAppNotificationService {
           phone: player.whatsappPhone,
           status: 'FAILED',
           provider: effectiveConfig.provider,
+          providerUsed: 'WA_ME_FALLBACK',
           detail:
             'Telefone inválido para padrão E.164 (informe DDD + número ou DDI completo).',
           waMeUrl: ''
@@ -207,17 +218,41 @@ export class WhatsAppNotificationService {
           phone: `+${normalizedDigits}`,
           status: 'LINK_GENERATED',
           provider: 'link_only',
+          providerUsed: 'WA_ME_FALLBACK',
           detail: 'Link oficial wa.me gerado para disparo manual pelo Mestre.',
-          waMeUrl
+          waMeUrl,
+          fallbackUrl: waMeUrl
         });
         continue;
       }
 
-      const outcome = await this.dispatchToProvider(
+      const playerApiKey = (player.callmebotApiKey ?? '').trim();
+      if (!playerApiKey) {
+        results.push({
+          playerId,
+          playerName,
+          phone: `+${normalizedDigits}`,
+          status: 'FALLBACK',
+          provider: 'callmebot',
+          providerUsed: 'WA_ME_FALLBACK',
+          detail:
+            'Jogador sem CallMeBot API Key cadastrada. Link manual wa.me gerado como fallback.',
+          waMeUrl,
+          fallbackUrl: waMeUrl
+        });
+        continue;
+      }
+
+      if (callMeBotDispatchesCount > 0 && this.batchDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.batchDelayMs));
+      }
+      callMeBotDispatchesCount += 1;
+
+      const outcome = await this.sendViaCallMeBot(
         effectiveConfig,
         normalizedDigits,
         cleanMessage,
-        waMeUrl
+        playerApiKey
       );
 
       results.push({
@@ -225,201 +260,81 @@ export class WhatsAppNotificationService {
         playerName,
         phone: `+${normalizedDigits}`,
         status: outcome.status,
-        provider: effectiveConfig.provider,
+        provider: 'callmebot',
+        providerUsed: 'CALLMEBOT',
         detail: outcome.detail,
-        waMeUrl
+        waMeUrl,
+        fallbackUrl: waMeUrl
       });
     }
 
     return results;
   }
 
-  private async dispatchToProvider(
+  private async sendViaCallMeBot(
     config: WhatsAppConfig,
     normalizedDigits: string,
     message: string,
-    waMeUrl: string
+    apiKey: string
   ): Promise<{ status: WhatsAppSendResult['status']; detail: string }> {
     try {
-      switch (config.provider) {
-        case 'cloud_api':
-          return await this.sendViaCloudApi(config, normalizedDigits, message);
-        case 'evolution':
-          return await this.sendViaEvolutionApi(config, normalizedDigits, message);
-        case 'callmebot':
-          return await this.sendViaCallMeBot(config, normalizedDigits, message);
-        case 'link_only':
-        default:
-          return {
-            status: 'LINK_GENERATED',
-            detail: waMeUrl ? 'Link wa.me gerado.' : 'Link indisponível.'
-          };
+      const endpoint = this.buildCallMeBotUrl(
+        normalizedDigits,
+        message,
+        apiKey,
+        config.apiUrl || DEFAULT_CALLMEBOT_URL
+      );
+
+      const response = await this.fetchFn(endpoint, {
+        method: 'GET',
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+
+      const bodyText = await this.safeReadText(response);
+      const lowerBody = bodyText.toLowerCase();
+
+      if (
+        lowerBody.includes('apikey is invalid') ||
+        lowerBody.includes('phone number not found')
+      ) {
+        return {
+          status: 'FAILED',
+          detail:
+            'API Key do CallMeBot inválida ou número não ativado. Use o link wa.me como fallback.'
+        };
       }
+
+      const isQueued = lowerBody.includes('message queued');
+      const hasErrorMarker = lowerBody.includes('error');
+      if (response.ok && (isQueued || !hasErrorMarker)) {
+        return {
+          status: 'SENT',
+          detail: 'Mensagem enviada automaticamente via CallMeBot API.'
+        };
+      }
+
+      const sanitizedBody = this.sanitizeSecretFromText(bodyText, apiKey).replace(/\s+/g, ' ').trim();
+      return {
+        status: 'FAILED',
+        detail: `CallMeBot retornou HTTP ${response.status}${
+          sanitizedBody ? `: ${sanitizedBody.slice(0, 140)}` : ''
+        }. Use o link wa.me como fallback.`
+      };
     } catch (error) {
-      const safeMessage =
-        error instanceof Error && error.name === 'AbortError'
-          ? `Tempo limite (${this.timeoutMs / 1000}s) excedido ao contatar ${config.provider}.`
-          : error instanceof Error
-            ? this.sanitizeSecretFromText(error.message, config.apiToken)
-            : 'Erro desconhecido ao enviar mensagem.';
+      const isTimeout =
+        error instanceof Error &&
+        (error.name === 'AbortError' || error.name === 'TimeoutError');
+
+      const safeMessage = isTimeout
+        ? `Tempo limite (${this.timeoutMs / 1000}s) excedido ao contatar CallMeBot.`
+        : error instanceof Error
+          ? this.sanitizeSecretFromText(error.message, apiKey)
+          : 'Erro desconhecido ao enviar mensagem via CallMeBot.';
 
       return {
         status: 'FAILED',
         detail: `${safeMessage} Use o link wa.me como fallback.`
       };
-    }
-  }
-
-  private async sendViaCloudApi(
-    config: WhatsAppConfig,
-    normalizedDigits: string,
-    message: string
-  ): Promise<{ status: WhatsAppSendResult['status']; detail: string }> {
-    if (!config.apiToken || !config.phoneNumberId) {
-      return {
-        status: 'FAILED',
-        detail:
-          'Credenciais da Meta Cloud API incompletas (WHATSAPP_API_TOKEN e WHATSAPP_PHONE_NUMBER_ID). Link wa.me disponível como fallback.'
-      };
-    }
-
-    const base = (config.apiUrl || DEFAULT_CLOUD_API_URL).replace(/\/+$/, '');
-    const endpoint = base.endsWith('/messages')
-      ? base
-      : `${base}/${encodeURIComponent(config.phoneNumberId)}/messages`;
-
-    const response = await this.fetchWithTimeout(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.apiToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: normalizedDigits,
-        type: 'text',
-        text: {
-          preview_url: false,
-          body: message
-        }
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = this.sanitizeSecretFromText(
-        await this.safeReadText(response),
-        config.apiToken
-      );
-      return {
-        status: 'FAILED',
-        detail: `Meta Cloud API retornou HTTP ${response.status}${errorText ? `: ${errorText.slice(0, 180)}` : ''}.`
-      };
-    }
-
-    return {
-      status: 'SENT',
-      detail: 'Mensagem enviada com sucesso via Meta WhatsApp Cloud API.'
-    };
-  }
-
-  private async sendViaEvolutionApi(
-    config: WhatsAppConfig,
-    normalizedDigits: string,
-    message: string
-  ): Promise<{ status: WhatsAppSendResult['status']; detail: string }> {
-    if (!config.apiUrl || !config.apiToken || !config.instanceName) {
-      return {
-        status: 'FAILED',
-        detail:
-          'Configuração da Evolution API incompleta (URL, Token e Nome da Instância são obrigatórios). Link wa.me disponível como fallback.'
-      };
-    }
-
-    const base = config.apiUrl.replace(/\/+$/, '');
-    const endpoint = `${base}/message/sendText/${encodeURIComponent(config.instanceName)}`;
-
-    const response = await this.fetchWithTimeout(endpoint, {
-      method: 'POST',
-      headers: {
-        apikey: config.apiToken,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        number: normalizedDigits,
-        text: message
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = this.sanitizeSecretFromText(
-        await this.safeReadText(response),
-        config.apiToken
-      );
-      return {
-        status: 'FAILED',
-        detail: `Evolution API retornou HTTP ${response.status}${errorText ? `: ${errorText.slice(0, 180)}` : ''}.`
-      };
-    }
-
-    return {
-      status: 'SENT',
-      detail: `Mensagem enviada com sucesso via Evolution API (instância ${config.instanceName}).`
-    };
-  }
-
-  private async sendViaCallMeBot(
-    config: WhatsAppConfig,
-    normalizedDigits: string,
-    message: string
-  ): Promise<{ status: WhatsAppSendResult['status']; detail: string }> {
-    if (!config.apiToken) {
-      return {
-        status: 'FAILED',
-        detail:
-          'API Key do CallMeBot não informada (WHATSAPP_API_TOKEN). Link wa.me disponível como fallback.'
-      };
-    }
-
-    const base = (config.apiUrl || DEFAULT_CALLMEBOT_URL).replace(/\/+$/, '');
-    const params = new URLSearchParams({
-      phone: `+${normalizedDigits}`,
-      text: message,
-      apikey: config.apiToken
-    });
-    const endpoint = `${base}?${params.toString()}`;
-
-    const response = await this.fetchWithTimeout(endpoint, {
-      method: 'GET'
-    });
-
-    if (!response.ok) {
-      return {
-        status: 'FAILED',
-        detail: `CallMeBot retornou HTTP ${response.status}. Verifique telefone autorizado e API Key.`
-      };
-    }
-
-    return {
-      status: 'SENT',
-      detail: 'Mensagem enviada com sucesso via CallMeBot API.'
-    };
-  }
-
-  private async fetchWithTimeout(
-    url: string,
-    init: RequestInit
-  ): Promise<Response> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    try {
-      return await fetch(url, {
-        ...init,
-        signal: controller.signal
-      });
-    } finally {
-      clearTimeout(timeoutId);
     }
   }
 
@@ -437,43 +352,35 @@ export class WhatsAppNotificationService {
 
     return {
       provider: this.normalizeProvider(override?.provider ?? base.provider),
-      apiUrl: (override?.apiUrl ?? base.apiUrl).trim(),
-      apiToken: (override?.apiToken ?? base.apiToken).trim(),
-      phoneNumberId: (override?.phoneNumberId ?? base.phoneNumberId).trim(),
-      instanceName: (override?.instanceName ?? base.instanceName).trim()
+      apiUrl: (override?.apiUrl ?? base.apiUrl).trim()
     };
   }
 
   private readEnvConfig(): WhatsAppConfig {
     return {
       provider: this.normalizeProvider(process.env.WHATSAPP_PROVIDER),
-      apiUrl: (process.env.WHATSAPP_API_URL ?? '').trim(),
-      apiToken: (process.env.WHATSAPP_API_TOKEN ?? '').trim(),
-      phoneNumberId: (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim(),
-      instanceName: (process.env.WHATSAPP_INSTANCE ?? '').trim()
+      apiUrl: (process.env.WHATSAPP_API_URL ?? '').trim()
     };
   }
 
   private normalizeProvider(value?: string): WhatsAppProvider {
     const candidate = (value ?? '').trim().toLowerCase() as WhatsAppProvider;
-    return VALID_PROVIDERS.includes(candidate) ? candidate : 'link_only';
-  }
-
-  private maskSecret(secret: string): string {
-    if (!secret) {
-      return '';
-    }
-    if (secret.length <= 4) {
-      return '****';
-    }
-    return `${'*'.repeat(Math.min(8, secret.length - 4))}${secret.slice(-4)}`;
+    return VALID_PROVIDERS.includes(candidate) ? candidate : 'callmebot';
   }
 
   private sanitizeSecretFromText(text: string, secret: string): string {
     if (!secret || !text) {
       return text;
     }
-    return text.split(secret).join('***');
+    const cleanSecret = secret.trim();
+    if (!cleanSecret) {
+      return text;
+    }
+    return text
+      .split(cleanSecret)
+      .join('***')
+      .split(encodeURIComponent(cleanSecret))
+      .join('***');
   }
 
   private formatSessionDate(sessionDateIso: string): string {
