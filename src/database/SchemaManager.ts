@@ -59,6 +59,7 @@ export class SchemaManager {
           user_id INT UNSIGNED NULL,
           name VARCHAR(120) NOT NULL,
           whatsapp_phone VARCHAR(30) NOT NULL DEFAULT '',
+          callmebot_apikey VARCHAR(64) NULL,
           email VARCHAR(160) NOT NULL DEFAULT '',
           notes TEXT NOT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -334,6 +335,26 @@ export class SchemaManager {
       await this.db.executeDDL(table.ddl);
     }
     await this.ensureSessionStatusColumn();
+    await this.ensurePlayerCallMeBotColumn();
+  }
+
+  private async ensurePlayerCallMeBotColumn(): Promise<void> {
+    const columns = await this.db.query<RowDataPacket>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'players'
+         AND COLUMN_NAME = 'callmebot_apikey'
+       LIMIT 1`
+    );
+
+    if (columns.length === 0) {
+      await this.db.executeDDL(
+        `ALTER TABLE players
+         ADD COLUMN callmebot_apikey VARCHAR(64) NULL
+         AFTER whatsapp_phone`
+      );
+    }
   }
 
   private async ensureSessionStatusColumn(): Promise<void> {

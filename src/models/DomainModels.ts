@@ -260,6 +260,7 @@ export class PlayerModel {
   private readonly _userId: number | null;
   private readonly _name: string;
   private readonly _whatsappPhone: string;
+  private readonly _callmebotApiKey: string | null;
   private readonly _email: string;
   private readonly _notes: string;
   private readonly _createdAt: string;
@@ -269,6 +270,7 @@ export class PlayerModel {
     this._userId = data.userId;
     this._name = data.name;
     this._whatsappPhone = data.whatsappPhone;
+    this._callmebotApiKey = data.callmebotApiKey?.trim() || null;
     this._email = data.email;
     this._notes = data.notes;
     this._createdAt = data.createdAt;
@@ -288,6 +290,10 @@ export class PlayerModel {
 
   public get whatsappPhone(): string {
     return this._whatsappPhone;
+  }
+
+  public get callmebotApiKey(): string | null {
+    return this._callmebotApiKey;
   }
 
   public get email(): string {
@@ -324,12 +330,21 @@ export class PlayerModel {
     return normalized;
   }
 
+  /**
+   * Indica se o jogador possui telefone válido (com DDI/DDD) e API Key do CallMeBot configurada.
+   */
+  public hasCallMeBotReady(): boolean {
+    const normalized = this.getNormalizedPhone();
+    return /^\d{10,15}$/.test(normalized) && Boolean(this._callmebotApiKey);
+  }
+
   public toDTO(): PlayerDTO {
     return {
       id: this._id,
       userId: this._userId,
       name: this._name,
       whatsappPhone: this._whatsappPhone,
+      callmebotApiKey: this._callmebotApiKey,
       email: this._email,
       notes: this._notes,
       createdAt: this._createdAt

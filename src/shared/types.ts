@@ -61,6 +61,7 @@ export interface PlayerDTO {
   userId: number | null;
   name: string;
   whatsappPhone: string;
+  callmebotApiKey?: string | null;
   email: string;
   notes: string;
   createdAt: string;
@@ -69,6 +70,7 @@ export interface PlayerDTO {
 export interface PlayerInput {
   name: string;
   whatsappPhone: string;
+  callmebotApiKey?: string | null;
   email: string;
   notes: string;
 }
@@ -79,6 +81,7 @@ export interface CampaignPlayerDTO {
   playerId: number;
   playerName: string;
   whatsappPhone: string;
+  callmebotApiKey?: string | null;
   email: string;
   isActive: boolean;
   joinedAt: string;
@@ -246,10 +249,12 @@ export interface WhatsAppSendResult {
   playerId: number;
   playerName: string;
   phone: string;
-  status: 'SENT' | 'LINK_GENERATED' | 'FAILED';
+  status: 'SENT' | 'FALLBACK' | 'LINK_GENERATED' | 'FAILED';
   provider: WhatsAppProvider;
+  providerUsed?: 'CALLMEBOT' | 'WA_ME_FALLBACK';
   detail: string;
   waMeUrl: string;
+  fallbackUrl?: string;
 }
 
 export interface NotificationLogDTO {

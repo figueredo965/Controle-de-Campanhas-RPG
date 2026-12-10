@@ -7,6 +7,7 @@ interface PlayerRow extends RowDataPacket {
   user_id: number | null;
   name: string;
   whatsapp_phone: string;
+  callmebot_apikey: string | null;
   email: string;
   notes: string;
   created_at: Date | string;
@@ -18,6 +19,7 @@ interface CampaignPlayerRow extends RowDataPacket {
   player_id: number;
   player_name: string;
   whatsapp_phone: string;
+  callmebot_apikey: string | null;
   email: string;
   is_active: number | boolean;
   joined_at: Date | string;
@@ -33,6 +35,7 @@ export class PlayerRepository extends BaseRepository {
       userId: row.user_id === null ? null : this.toNumber(row.user_id),
       name: row.name,
       whatsappPhone: row.whatsapp_phone,
+      callmebotApiKey: row.callmebot_apikey ?? null,
       email: row.email,
       notes: row.notes,
       createdAt: this.toIsoString(row.created_at),
@@ -46,6 +49,7 @@ export class PlayerRepository extends BaseRepository {
       playerId: this.toNumber(row.player_id),
       playerName: row.player_name,
       whatsappPhone: row.whatsapp_phone,
+      callmebotApiKey: row.callmebot_apikey ?? null,
       email: row.email,
       isActive: this.toBoolean(row.is_active),
       joinedAt: this.toIsoString(row.joined_at),
@@ -55,7 +59,7 @@ export class PlayerRepository extends BaseRepository {
   public async findAll(userId?: number): Promise<PlayerDTO[]> {
     if (userId !== undefined) {
       const rows = await this.db.query<PlayerRow>(
-        `SELECT id, user_id, name, whatsapp_phone, email, notes, created_at
+        `SELECT id, user_id, name, whatsapp_phone, callmebot_apikey, email, notes, created_at
          FROM players
          WHERE user_id = ? OR user_id IS NULL
          ORDER BY name ASC, id ASC`,
@@ -65,7 +69,7 @@ export class PlayerRepository extends BaseRepository {
     }
 
     const rows = await this.db.query<PlayerRow>(
-      `SELECT id, user_id, name, whatsapp_phone, email, notes, created_at
+      `SELECT id, user_id, name, whatsapp_phone, callmebot_apikey, email, notes, created_at
        FROM players
        ORDER BY name ASC, id ASC`
     );
@@ -87,6 +91,7 @@ export class PlayerRepository extends BaseRepository {
          p.user_id,
          p.name,
          p.whatsapp_phone,
+         p.callmebot_apikey,
          p.email,
          p.notes,
          p.created_at
@@ -136,7 +141,7 @@ export class PlayerRepository extends BaseRepository {
 
   public async findById(id: number): Promise<PlayerDTO | null> {
     const rows = await this.db.query<PlayerRow>(
-      `SELECT id, user_id, name, whatsapp_phone, email, notes, created_at
+      `SELECT id, user_id, name, whatsapp_phone, callmebot_apikey, email, notes, created_at
        FROM players
        WHERE id = ?
        LIMIT 1`,
@@ -150,13 +155,15 @@ export class PlayerRepository extends BaseRepository {
   }
 
   public async create(input: PlayerInput, userId: number | null = null): Promise<PlayerDTO> {
+    const callmebotKey = input.callmebotApiKey?.trim() || null;
     const result = await this.db.execute(
-      `INSERT INTO players (user_id, name, whatsapp_phone, email, notes)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO players (user_id, name, whatsapp_phone, callmebot_apikey, email, notes)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
         userId,
         input.name.trim(),
         input.whatsappPhone.trim(),
+        callmebotKey,
         input.email.trim(),
         input.notes ?? '',
       ]
@@ -170,16 +177,19 @@ export class PlayerRepository extends BaseRepository {
   }
 
   public async update(id: number, input: PlayerInput): Promise<PlayerDTO | null> {
+    const callmebotKey = input.callmebotApiKey?.trim() || null;
     const result = await this.db.execute(
       `UPDATE players
        SET name = ?,
            whatsapp_phone = ?,
+           callmebot_apikey = ?,
            email = ?,
            notes = ?
        WHERE id = ?`,
       [
         input.name.trim(),
         input.whatsappPhone.trim(),
+        callmebotKey,
         input.email.trim(),
         input.notes ?? '',
         id,
@@ -208,6 +218,7 @@ export class PlayerRepository extends BaseRepository {
          cp.player_id,
          p.name AS player_name,
          p.whatsapp_phone,
+         p.callmebot_apikey,
          p.email,
          cp.is_active,
          cp.joined_at
@@ -240,6 +251,7 @@ export class PlayerRepository extends BaseRepository {
          cp.player_id,
          p.name AS player_name,
          p.whatsapp_phone,
+         p.callmebot_apikey,
          p.email,
          cp.is_active,
          cp.joined_at

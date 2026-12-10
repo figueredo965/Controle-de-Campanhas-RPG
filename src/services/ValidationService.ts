@@ -63,6 +63,7 @@ const VALID_USER_ROLES: readonly UserRole[] = ['DM', 'PLAYER'];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_ALLOWED_CHARS_REGEX = /^[+\d\s()-]+$/;
+const CALLMEBOT_API_KEY_REGEX = /^[A-Za-z0-9_-]{4,64}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -241,6 +242,28 @@ export class ValidationService {
     return sanitized;
   }
 
+  /**
+   * Valida a API Key opcional do CallMeBot para disparo individual via WhatsApp.
+   */
+  public validateCallMeBotApiKey(apiKey: unknown): string | null {
+    if (apiKey === undefined || apiKey === null) {
+      return null;
+    }
+
+    const sanitized = this.sanitizeText(apiKey, 64, 'CallMeBot API Key', true);
+    if (sanitized.length === 0) {
+      return null;
+    }
+
+    if (!CALLMEBOT_API_KEY_REGEX.test(sanitized)) {
+      throw new ValidationError(
+        'CallMeBot API Key inválida. Informe entre 4 e 64 caracteres alfanuméricos (sem espaços).'
+      );
+    }
+
+    return sanitized;
+  }
+
   public validateIntRange(
     value: unknown,
     min: number,
@@ -277,6 +300,7 @@ export class ValidationService {
     return {
       name: this.sanitizeText(input.name, 120, 'Nome do jogador', false),
       whatsappPhone: this.validatePhone(input.whatsappPhone),
+      callmebotApiKey: this.validateCallMeBotApiKey(input.callmebotApiKey),
       email,
       notes: this.sanitizeText(input.notes, 2000, 'Observações do jogador', true)
     };

@@ -136,11 +136,19 @@ function testDomainModels(): void {
     userId: 1,
     name: 'Aragorn',
     whatsappPhone: '(41) 98877-6655',
+    callmebotApiKey: null,
     email: 'aragorn@gondor.rpg',
     notes: '',
     createdAt: '2026-01-01T00:00:00.000Z'
   });
   assert.strictEqual(player.getNormalizedPhone(), '5541988776655');
+  assert.strictEqual(player.hasCallMeBotReady(), false);
+
+  const playerWithCallMeBot = new PlayerModel({
+    ...player.toDTO(),
+    callmebotApiKey: '1234567'
+  });
+  assert.strictEqual(playerWithCallMeBot.hasCallMeBotReady(), true);
 
   const character = new CharacterModel({
     id: 2,
@@ -291,11 +299,17 @@ function testValidationSecurity(): void {
   const validPlayer = validator.validatePlayerInput({
     name: '  Gandalf\u0000  ',
     whatsappPhone: '+55 (11) 99999-1111',
+    callmebotApiKey: '  1234567  ',
     email: 'Gandalf@Valinor.com',
     notes: 'Mago cinzento'
   });
   assert.strictEqual(validPlayer.name, 'Gandalf');
+  assert.strictEqual(validPlayer.callmebotApiKey, '1234567');
   assert.strictEqual(validPlayer.email, 'gandalf@valinor.com');
+
+  assert.strictEqual(validator.validateCallMeBotApiKey(''), null);
+  assert.throws(() => validator.validateCallMeBotApiKey('ab'), ValidationError);
+  assert.throws(() => validator.validateCallMeBotApiKey('chave com espaco'), ValidationError);
 
   assert.throws(() => validator.validateEmail('invalido@@teste'), ValidationError);
   assert.throws(() => validator.validatePassword('123'), ValidationError);
@@ -755,6 +769,15 @@ async function testDatabaseConnectivity(): Promise<void> {
     for (const expectedCol of ['scene_id', 'token_type', 'size_cells', 'is_hidden']) {
       assert(vttTokenColNames.includes(expectedCol), `Coluna ausente em vtt_tokens: ${expectedCol}`);
     }
+
+    const playerCallMeBotColRows = await db.query<RowDataPacket>(
+      "SHOW COLUMNS FROM players LIKE 'callmebot_apikey'"
+    );
+    assert.strictEqual(
+      playerCallMeBotColRows.length,
+      1,
+      'Coluna callmebot_apikey ausente na tabela players no MySQL.'
+    );
 
     console.log('[TEST OK] Conexão MySQL remoto, 12 tabelas relacionais, sessions.status e schema VTT');
   } finally {
