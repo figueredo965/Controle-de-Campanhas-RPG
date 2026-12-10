@@ -47,7 +47,7 @@ Este projeto resolve esse problema oferecendo em um único aplicativo:
 |---|---|---|---|
 | **RF08** | **Regras de D&D 5e** | `dnd5eapi.co` | Busca automática de monstros, magias e equipamentos pelo nome. |
 | **RF09** | **Tradução em Tempo Real** | `MyMemory Translation API` | Tradução rápida de descrições do inglês para o português (`en` → `pt-BR`). |
-| **RF10** | **Notificações WhatsApp** | `WhatsApp Cloud API`, `Evolution API`, `CallMeBot` ou links `wa.me` | Disparo de lembretes aos jogadores sobre a data da próxima sessão marcada. |
+| **RF10** | **Notificações WhatsApp** | `CallMeBot API` (por jogador) ou fallback manual `wa.me` | Disparo de lembretes aos jogadores sobre a data da próxima sessão marcada. |
 | **RF11** | **Utilidade & Ambientação** | `Open-Meteo` + Conversor de Moedas D&D | Consulta de clima transformada em gancho narrativo de RPG e conversão de moedas (`PP`, `GP`, `EP`, `SP`, `CP`). |
 
 ---

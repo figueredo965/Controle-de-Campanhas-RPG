@@ -218,6 +218,18 @@ export class PlayersView {
       const rightControls = DomHelper.createElement('div', {
         className: 'vtt-card-row-actions gap-2 flex-shrink-0'
       });
+      const hasAutoWhatsApp = Boolean(lp.whatsappPhone?.trim() && lp.callmebotApiKey?.trim());
+      rightControls.appendChild(
+        DomHelper.createElement('span', {
+          className: hasAutoWhatsApp ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',
+          text: hasAutoWhatsApp ? 'WhatsApp Auto' : 'Link Manual',
+          attrs: {
+            title: hasAutoWhatsApp
+              ? 'CallMeBot API Key configurada para envio automático'
+              : 'Sem CallMeBot API Key — usará link manual wa.me'
+          }
+        })
+      );
       rightControls.appendChild(
         DomHelper.createElement('span', {
           className: lp.isActive ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',
@@ -354,6 +366,13 @@ export class PlayersView {
       const acts = DomHelper.createElement('div', {
         className: 'vtt-card-row-actions flex-shrink-0'
       });
+      const hasAutoWhatsApp = Boolean(player.whatsappPhone?.trim() && player.callmebotApiKey?.trim());
+      acts.appendChild(
+        DomHelper.createElement('span', {
+          className: hasAutoWhatsApp ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',
+          text: hasAutoWhatsApp ? 'WhatsApp Auto' : 'Link Manual'
+        })
+      );
       if (canEdit) {
         const editBtn = DomHelper.createElement('button', {
           className: 'btn btn-vtt-outline btn-sm',
@@ -438,6 +457,37 @@ export class PlayersView {
     });
     notesIn.value = editing?.notes ?? '';
 
+    const callmebotSecret = DomHelper.createSecretInputGroup({
+      placeholder: 'Opcional: chave gerada pelo bot CallMeBot (ex.: 1234567)',
+      maxLength: 64
+    });
+    callmebotSecret.input.value = editing?.callmebotApiKey ?? '';
+
+    const callmebotHelp = DomHelper.createElement('details', {
+      className: 'xsmall vtt-muted mt-1'
+    });
+    callmebotHelp.append(
+      DomHelper.createElement('summary', {
+        className: 'text-gold',
+        text: 'Como ativar o WhatsApp automático em 3 passos (CallMeBot)',
+        attrs: { style: 'cursor: pointer;' }
+      }),
+      DomHelper.createElement('ol', {
+        className: 'mb-0 mt-1 ps-3',
+        children: [
+          DomHelper.createElement('li', {
+            text: 'Adicione o número oficial do bot CallMeBot aos contatos (+34 644 71 98 39 ou o número exibido em callmebot.com/blog/free-api-whatsapp-messages/).'
+          }),
+          DomHelper.createElement('li', {
+            text: 'Envie exatamente a mensagem: I allow callmebot to send me messages.'
+          }),
+          DomHelper.createElement('li', {
+            text: 'Cole aqui a API Key pessoal respondida pelo bot. Sem chave, o sistema gera link manual wa.me.'
+          })
+        ]
+      })
+    );
+
     const wrap = (label: string, el: HTMLElement, colClass: string): HTMLElement => {
       const col = DomHelper.createElement('div', { className: colClass });
       col.append(
@@ -447,11 +497,15 @@ export class PlayersView {
       return col;
     };
 
+    const callmebotCol = wrap('CallMeBot API Key (WhatsApp)', callmebotSecret.group, 'col-12 col-md-6');
+    callmebotCol.appendChild(callmebotHelp);
+
     form.append(
       wrap('Nome do Jogador', nameIn, 'col-12 col-md-4'),
       wrap('WhatsApp', phoneIn, 'col-12 col-md-4'),
       wrap(isPlayerRole ? 'E-mail (conta vinculada)' : 'E-mail (vincula conta Player)', emailIn, 'col-12 col-md-4'),
-      wrap('Observações', notesIn, 'col-12')
+      callmebotCol,
+      wrap('Observações', notesIn, 'col-12 col-md-6')
     );
 
     const btns = DomHelper.createElement('div', { className: 'col-12 d-flex gap-2' });
@@ -483,6 +537,7 @@ export class PlayersView {
       void this.handleSavePlayer({
         name: nameIn.value,
         whatsappPhone: phoneIn.value,
+        callmebotApiKey: callmebotSecret.input.value.trim() || null,
         email: emailIn.value,
         notes: notesIn.value
       });
@@ -515,6 +570,7 @@ export class PlayersView {
   private async handleSavePlayer(input: {
     name: string;
     whatsappPhone: string;
+    callmebotApiKey: string | null;
     email: string;
     notes: string;
   }): Promise<void> {

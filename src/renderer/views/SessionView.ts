@@ -775,7 +775,15 @@ export class SessionView {
     card.append(customMsgIn, sendBtn);
 
     if (this.lastDispatchResults.length > 0) {
-      const resultsBox = DomHelper.createElement('div', { className: 'vstack gap-2 mt-3' });
+      const summaryText = this.buildDispatchSummaryText(this.lastDispatchResults);
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-2 px-3 mt-3 xsmall fw-semibold text-gold',
+          text: summaryText
+        })
+      );
+
+      const resultsBox = DomHelper.createElement('div', { className: 'vstack gap-2 mt-2' });
       for (const res of this.lastDispatchResults) {
         const row = DomHelper.createElement('div', {
           className: 'vtt-subcard p-2 px-3 d-flex justify-content-between align-items-center gap-2',
@@ -787,7 +795,7 @@ export class SessionView {
                   className: 'small fw-semibold text-truncate',
                   text: `${res.playerName} (${res.phone})`
                 }),
-                DomHelper.createElement('div', { className: 'xsmall vtt-muted text-truncate', text: res.detail })
+                DomHelper.createElement('div', { className: 'xsmall vtt-muted vtt-wrap-text', text: res.detail })
               ]
             }),
             DomHelper.createElement('div', {
@@ -802,13 +810,14 @@ export class SessionView {
           ]
         });
 
-        if (res.waMeUrl) {
+        const manualUrl = res.fallbackUrl || res.waMeUrl;
+        if (res.status !== 'SENT' && manualUrl) {
           const openBtn = DomHelper.createElement('button', {
             className: 'btn btn-vtt-outline btn-sm',
-            attrs: { type: 'button', title: 'Abrir no WhatsApp' },
+            attrs: { type: 'button', title: 'Abrir link manual wa.me no WhatsApp' },
             children: [DomHelper.icon('bi-box-arrow-up-right')]
           });
-          openBtn.addEventListener('click', () => void this.handleOpenWaMe(res.waMeUrl));
+          openBtn.addEventListener('click', () => void this.handleOpenWaMe(manualUrl));
           row.lastElementChild?.appendChild(openBtn);
         }
 
@@ -1528,6 +1537,31 @@ export class SessionView {
     }
   }
 
+  private buildDispatchSummaryText(results: WhatsAppSendResult[]): string {
+    const sentCount = results.filter((r) => r.status === 'SENT').length;
+    const manualCount = results.filter(
+      (r) => r.status === 'FALLBACK' || r.status === 'LINK_GENERATED'
+    ).length;
+    const failedCount = results.filter((r) => r.status === 'FAILED').length;
+
+    const parts: string[] = [];
+    if (sentCount > 0) {
+      parts.push(
+        `${sentCount} ${sentCount === 1 ? 'enviado automaticamente' : 'enviados automaticamente'} via CallMeBot`
+      );
+    }
+    if (manualCount > 0) {
+      parts.push(
+        `${manualCount} ${manualCount === 1 ? 'link manual gerado' : 'links manuais gerados'}`
+      );
+    }
+    if (failedCount > 0) {
+      parts.push(`${failedCount} ${failedCount === 1 ? 'falha' : 'falhas'}`);
+    }
+
+    return parts.join(', ') || 'Nenhum disparo processado.';
+  }
+
   private async handleSendReminder(
     campaignId: number,
     sessionId: number | null,
@@ -1539,7 +1573,10 @@ export class SessionView {
         sessionId,
         customMessage
       });
-      DomHelper.showToast('Lembretes processados! Confira os links e status.', 'success');
+      this.logs = await this.api.listWhatsAppLogs(campaignId).catch(() => this.logs);
+      const summary = this.buildDispatchSummaryText(this.lastDispatchResults);
+      const hasFailure = this.lastDispatchResults.some((r) => r.status === 'FAILED');
+      DomHelper.showToast(summary, hasFailure ? 'info' : 'success');
       if (this.lastState) {
         await this.render(this.lastState);
       }
