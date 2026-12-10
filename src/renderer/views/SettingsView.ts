@@ -1,9 +1,9 @@
 import type {
+  ApiIntegrationsConfigDTO,
   CampaignDTO,
   CampaignInput,
   CampaignStatus,
   UserDTO,
-  WhatsAppConfig,
   WhatsAppProvider
 } from '../../shared/types';
 import { ApiClient } from '../services/ApiClient.js';
@@ -39,7 +39,7 @@ export class SettingsView {
 
   private editingCampaignId: number | null = null;
   private showCampaignForm = false;
-  private whatsappConfig: WhatsAppConfig | null = null;
+  private integrationsConfig: ApiIntegrationsConfigDTO | null = null;
   private lastState: SettingsViewState | null = null;
 
   constructor(api: ApiClient, callbacks: SettingsViewCallbacks) {
@@ -62,11 +62,11 @@ export class SettingsView {
     this.lastState = state;
     const isDm = state.currentUser.role === 'DM';
 
-    if (isDm && !this.whatsappConfig) {
+    if (isDm) {
       try {
-        this.whatsappConfig = await this.api.getWhatsAppConfig();
+        this.integrationsConfig = await this.api.getIntegrationsConfig();
       } catch {
-        this.whatsappConfig = null;
+        this.integrationsConfig = null;
       }
     }
 
@@ -98,7 +98,7 @@ export class SettingsView {
       DomHelper.createSectionHeader(
         'Configurações da Mesa & Conta',
         isDm
-          ? 'Gerencie suas campanhas, provedor WhatsApp em sessão, conta e layout do VTT.'
+          ? 'Gerencie suas campanhas, chaves de APIs salvas no dispositivo, conta e layout do VTT.'
           : 'Consulte sua conta autenticada, mesas vinculadas e preferências visuais do VTT.',
         'bi-gear-fill',
         headerActions
@@ -115,7 +115,7 @@ export class SettingsView {
 
     leftCol.appendChild(this.buildCampaignsManagementCard(state, isDm));
     if (isDm) {
-      leftCol.appendChild(this.buildWhatsAppConfigCard());
+      leftCol.appendChild(this.buildApiIntegrationsCard());
     }
 
     rightCol.appendChild(this.buildAccountCard(state.currentUser));
@@ -349,8 +349,8 @@ export class SettingsView {
     return card;
   }
 
-  private buildWhatsAppConfigCard(): HTMLElement {
-    const cfg = this.whatsappConfig;
+  private buildApiIntegrationsCard(): HTMLElement {
+    const cfg = this.integrationsConfig;
     const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
 
     card.appendChild(
@@ -359,14 +359,122 @@ export class SettingsView {
         children: [
           DomHelper.createElement('h3', {
             className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
-            children: [DomHelper.icon('bi-whatsapp'), 'Provedor WhatsApp (Sessão)']
+            children: [DomHelper.icon('bi-key-fill'), 'Chaves & Provedores de APIs']
           }),
-          DomHelper.createElement('span', { className: 'vtt-badge vtt-badge-neutral', text: 'RF10' })
+          DomHelper.createElement('span', {
+            className: `vtt-badge ${cfg?.encryptionProtected ? 'vtt-badge-success' : 'vtt-badge-neutral'}`,
+            text: cfg?.encryptionProtected ? 'Cofre Seguro SO' : 'Salvo no Dispositivo'
+          })
         ]
       })
     );
 
-    const form = DomHelper.createElement('form', { className: 'row g-2' });
+    card.appendChild(
+      DomHelper.createElement('p', {
+        className: 'xsmall vtt-muted mb-3',
+        text: 'Configure chaves diretamente pelo app (persistidas localmente com prioridade sobre o .env, sem editar código). Deixe campos de senha em branco para preservar o valor atual.'
+      })
+    );
+
+    const form = DomHelper.createElement('form', { className: 'vstack gap-3' });
+
+    // 1. Freesound API
+    const fsBox = DomHelper.createElement('div', { className: 'vtt-subcard p-3' });
+    const fsSource = cfg?.freesound.source ?? 'none';
+    const fsBadgeClass = cfg?.freesound.configured ? 'vtt-badge-success' : 'vtt-badge-warning';
+    const fsBadgeText = cfg?.freesound.configured
+      ? `Configurada (${DomHelper.formatApiSourceLabel(fsSource)})`
+      : 'Não configurada';
+
+    fsBox.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-row align-items-center mb-2',
+        children: [
+          DomHelper.createElement('strong', {
+            className: 'small text-gold vtt-card-row-content',
+            text: 'Freesound API v2 (Efeitos Sonoros SFX)'
+          }),
+          DomHelper.createElement('span', { className: `vtt-badge ${fsBadgeClass}`, text: fsBadgeText })
+        ]
+      })
+    );
+
+    const fsSecret = DomHelper.createSecretInputGroup({
+      placeholder: cfg?.freesound.maskedApiKey
+        ? `Chave atual: ${cfg.freesound.maskedApiKey}`
+        : 'Cole sua FREESOUND_API_KEY (freesound.org/apiv2/apply/)',
+      maxLength: 300
+    });
+
+    const fsRow = DomHelper.createElement('div', { className: 'd-flex gap-2 align-items-center' });
+    fsSecret.group.classList.add('flex-grow-1');
+    fsRow.appendChild(fsSecret.group);
+
+    if (fsSource === 'app') {
+      const clearFsBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-danger-outline btn-sm flex-shrink-0',
+        attrs: { type: 'button', title: 'Remover chave salva no app' },
+        text: 'Limpar'
+      });
+      clearFsBtn.addEventListener('click', () => {
+        void this.handleResetIntegrations('freesound', 'Chave da Freesound API removida do app.');
+      });
+      fsRow.appendChild(clearFsBtn);
+    }
+    fsBox.appendChild(fsRow);
+    form.appendChild(fsBox);
+
+    // 2. Tradutor MyMemory (Opcional)
+    const trBox = DomHelper.createElement('div', { className: 'vtt-subcard p-3' });
+    const trSource = cfg?.translation.source ?? 'none';
+    trBox.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-row align-items-center mb-2',
+        children: [
+          DomHelper.createElement('strong', {
+            className: 'small text-gold vtt-card-row-content',
+            text: 'Tradutor EN → PT-BR (MyMemory)'
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: trSource === 'none' ? 'Pública (sem chave)' : DomHelper.formatApiSourceLabel(trSource)
+          })
+        ]
+      })
+    );
+
+    const emailIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: {
+        type: 'email',
+        maxlength: '160',
+        placeholder: 'Opcional: e-mail de contato para ampliar cota diária gratuita'
+      }
+    });
+    emailIn.value = cfg?.translation.contactEmail ?? '';
+    trBox.appendChild(emailIn);
+    form.appendChild(trBox);
+
+    // 3. WhatsApp API (RF10 - Persistente)
+    const waBox = DomHelper.createElement('div', { className: 'vtt-subcard p-3' });
+    const waSource = cfg?.whatsapp.source ?? 'none';
+    waBox.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-row align-items-center mb-2',
+        children: [
+          DomHelper.createElement('strong', {
+            className: 'small text-gold vtt-card-row-content',
+            text: 'WhatsApp API (RF10 — Persistente)'
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-neutral',
+            text: waSource === 'none' ? 'Padrão wa.me' : DomHelper.formatApiSourceLabel(waSource)
+          })
+        ]
+      })
+    );
+
+    const waGrid = DomHelper.createElement('div', { className: 'row g-2' });
     const provSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
     for (const [val, label] of [
       ['link_only', 'Apenas links oficiais wa.me (sem token)'],
@@ -375,7 +483,7 @@ export class SettingsView {
       ['callmebot', 'CallMeBot API']
     ] as const) {
       const opt = DomHelper.createElement('option', { text: label, attrs: { value: val } });
-      if ((cfg?.provider ?? 'link_only') === val) {
+      if ((cfg?.whatsapp.provider ?? 'link_only') === val) {
         opt.selected = true;
       }
       provSelect.appendChild(opt);
@@ -385,28 +493,26 @@ export class SettingsView {
       className: 'form-control form-control-sm',
       attrs: { type: 'text', maxlength: '300', placeholder: 'URL da API (opcional para link_only/cloud_api)' }
     });
-    urlIn.value = cfg?.apiUrl ?? '';
+    urlIn.value = cfg?.whatsapp.apiUrl ?? '';
 
-    const tokenIn = DomHelper.createElement('input', {
-      className: 'form-control form-control-sm',
-      attrs: {
-        type: 'password',
-        maxlength: '500',
-        placeholder: cfg?.apiToken ? `Atual: ${cfg.apiToken}` : 'API Token / Key'
-      }
+    const waSecret = DomHelper.createSecretInputGroup({
+      placeholder: cfg?.whatsapp.maskedApiToken
+        ? `Token atual: ${cfg.whatsapp.maskedApiToken}`
+        : 'API Token / Key',
+      maxLength: 500
     });
 
     const phoneIdIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
       attrs: { type: 'text', maxlength: '80', placeholder: 'Phone Number ID (Meta Cloud)' }
     });
-    phoneIdIn.value = cfg?.phoneNumberId ?? '';
+    phoneIdIn.value = cfg?.whatsapp.phoneNumberId ?? '';
 
     const instanceIn = DomHelper.createElement('input', {
       className: 'form-control form-control-sm',
       attrs: { type: 'text', maxlength: '80', placeholder: 'Instância (Evolution API)' }
     });
-    instanceIn.value = cfg?.instanceName ?? '';
+    instanceIn.value = cfg?.whatsapp.instanceName ?? '';
 
     const wrap = (lbl: string, el: HTMLElement, colClass: string): HTMLElement => {
       const c = DomHelper.createElement('div', { className: colClass });
@@ -414,50 +520,92 @@ export class SettingsView {
       return c;
     };
 
-    form.append(
+    waGrid.append(
       wrap('Provedor', provSelect, 'col-12'),
       wrap('API URL', urlIn, 'col-12 col-md-6'),
-      wrap('Token / API Key', tokenIn, 'col-12 col-md-6'),
+      wrap('Token / API Key', waSecret.group, 'col-12 col-md-6'),
       wrap('Phone Number ID', phoneIdIn, 'col-12 col-md-6'),
       wrap('Instância', instanceIn, 'col-12 col-md-6')
     );
+    waBox.appendChild(waGrid);
+    form.appendChild(waBox);
 
-    const btnCol = DomHelper.createElement('div', { className: 'col-12 mt-2' });
-    btnCol.appendChild(
-      DomHelper.createElement('button', {
-        className: 'btn btn-vtt-gold-outline btn-sm w-100',
-        attrs: { type: 'submit' },
-        children: [DomHelper.icon('bi-check2-circle', 'me-1'), 'Aplicar Configuração em Sessão']
-      })
-    );
-    form.appendChild(btnCol);
+    const actions = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2' });
+    const saveBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm flex-grow-1',
+      attrs: { type: 'submit' },
+      children: [DomHelper.icon('bi-check2-circle', 'me-1'), 'Salvar Chaves no Dispositivo']
+    });
+    actions.appendChild(saveBtn);
+
+    if (fsSource === 'app' || waSource === 'app' || trSource === 'app') {
+      const resetAllBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-danger-outline btn-sm',
+        attrs: { type: 'button' },
+        children: [DomHelper.icon('bi-arrow-counterclockwise', 'me-1'), 'Restaurar Padrões (.env)']
+      });
+      resetAllBtn.addEventListener('click', () => {
+        if (!window.confirm('Remover todas as chaves/configurações salvas no aplicativo e restaurar padrões do .env?')) {
+          return;
+        }
+        void this.handleResetIntegrations('all', 'Configurações restauradas para o padrão do .env.');
+      });
+      actions.appendChild(resetAllBtn);
+    }
+
+    form.appendChild(actions);
 
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       void (async () => {
         try {
-          this.whatsappConfig = await this.api.setWhatsAppConfig({
-            provider: provSelect.value as WhatsAppProvider,
-            apiUrl: urlIn.value,
-            apiToken: tokenIn.value || undefined,
-            phoneNumberId: phoneIdIn.value,
-            instanceName: instanceIn.value
+          saveBtn.disabled = true;
+          this.integrationsConfig = await this.api.saveIntegrationsConfig({
+            freesoundApiKey: fsSecret.input.value.trim() || undefined,
+            translationContactEmail: emailIn.value.trim(),
+            whatsapp: {
+              provider: provSelect.value as WhatsAppProvider,
+              apiUrl: urlIn.value.trim(),
+              apiToken: waSecret.input.value.trim() || undefined,
+              phoneNumberId: phoneIdIn.value.trim(),
+              instanceName: instanceIn.value.trim()
+            }
           });
-          DomHelper.showToast('Configuração do WhatsApp atualizada para esta sessão!', 'success');
+          DomHelper.showToast('Chaves e configurações de APIs salvas e ativadas!', 'success');
           if (this.lastState) {
             await this.render(this.lastState);
           }
         } catch (error) {
           DomHelper.showToast(
-            error instanceof Error ? error.message : 'Erro ao atualizar configuração WhatsApp.',
+            error instanceof Error ? error.message : 'Erro ao salvar configurações de APIs.',
             'danger'
           );
+        } finally {
+          saveBtn.disabled = false;
         }
       })();
     });
 
     card.appendChild(form);
     return card;
+  }
+
+  private async handleResetIntegrations(
+    scope: 'all' | 'freesound' | 'whatsapp' | 'translation',
+    successMessage: string
+  ): Promise<void> {
+    try {
+      this.integrationsConfig = await this.api.resetIntegrationsConfig(scope);
+      DomHelper.showToast(successMessage, 'info');
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(
+        error instanceof Error ? error.message : 'Erro ao restaurar configurações de APIs.',
+        'danger'
+      );
+    }
   }
 
   private buildAccountCard(user: UserDTO): HTMLElement {

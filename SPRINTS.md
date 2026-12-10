@@ -300,13 +300,13 @@
 
 ---
 
-### 🔄 Parte 3 (Sprint APIs 3) — Interface VTT (`SettingsView` e `ApisView`), Testes Automatizados e Validação Final (Em execução)
+### ✅ Parte 3 (Sprint APIs 3) — Interface VTT (`SettingsView` e `ApisView`), Testes Automatizados e Validação Final (Concluída)
 
 **Objetivo:** Disponibilizar formulários intuitivos e seguros na interface para cadastro/remoção de chaves sem abrir o código, validar com testes automatizados e executar verificação completa.
 
 #### Escopo de Tarefas
-1. **Configurações Persistentes (`src/renderer/views/SettingsView.ts`):**
-   - Criar card **"Chaves & Provedores de APIs (Salvos no Dispositivo)"** (exclusivo `DM`) para gerenciar Freesound API Key (com mostrar/ocultar e badge de origem), WhatsApp API persistente e e-mail opcional do MyMemory, além de botão **"Restaurar Padrões (.env)"**.
+1. **Helpers e Configurações Persistentes (`src/renderer/utils/DomHelper.ts`, `src/renderer/views/SettingsView.ts`):**
+   - Criar helpers compartilhados de campo secreto com alternância de visibilidade e rótulo de origem (`createSecretInputGroup`, `formatApiSourceLabel`) e o card **"Chaves & Provedores de APIs"** (exclusivo `DM`) para gerenciar Freesound API Key, WhatsApp API persistente e e-mail opcional do MyMemory, além de botão **"Restaurar Padrões (.env)"**.
 2. **Configuração Rápida no Hub de APIs (`src/renderer/views/ApisView.ts`):**
    - Adicionar painel inline **"Configurar Chave"** no card da Freesound API para colar/salvar a chave e testar imediatamente, além de badges claros nas APIs públicas sem chave.
 3. **Testes e Validação (`src/tests/runAllTests.ts`):**

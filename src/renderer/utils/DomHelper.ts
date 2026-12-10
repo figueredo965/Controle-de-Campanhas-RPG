@@ -422,6 +422,50 @@ export class DomHelper {
     return grid;
   }
 
+  public static createSecretInputGroup(options: {
+    placeholder: string;
+    maxLength?: number;
+    small?: boolean;
+  }): { group: HTMLElement; input: HTMLInputElement } {
+    const group = DomHelper.createElement('div', {
+      className: `input-group${options.small === false ? '' : ' input-group-sm'}`
+    });
+    const input = DomHelper.createElement('input', {
+      className: 'form-control',
+      attrs: {
+        type: 'password',
+        autocomplete: 'off',
+        maxlength: String(options.maxLength ?? 500),
+        placeholder: options.placeholder
+      }
+    });
+    const toggleBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline',
+      attrs: { type: 'button', title: 'Mostrar ou ocultar texto digitado' },
+      children: [DomHelper.icon('bi-eye')]
+    });
+    toggleBtn.addEventListener('click', () => {
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      DomHelper.clear(toggleBtn);
+      toggleBtn.appendChild(DomHelper.icon(reveal ? 'bi-eye-slash' : 'bi-eye'));
+    });
+
+    group.append(input, toggleBtn);
+    return { group, input };
+  }
+
+  public static formatApiSourceLabel(source: 'app' | 'env' | 'none'): string {
+    switch (source) {
+      case 'app':
+        return 'Salva no App';
+      case 'env':
+        return 'Via .env';
+      default:
+        return 'Não configurada';
+    }
+  }
+
   public static getStatusBadgeClass(status: string): string {
     switch (status) {
       case 'ATIVA':

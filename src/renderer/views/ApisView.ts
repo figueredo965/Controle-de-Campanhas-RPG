@@ -1,5 +1,6 @@
 import type {
   AdventureAtmosphereDTO,
+  ApiIntegrationsConfigDTO,
   CampaignDTO,
   DndApiSearchResult,
   DndSearchCategory,
@@ -34,6 +35,8 @@ export class ApisView {
   private lastTranslation: TranslationResult | null = null;
   private lastAtmosphere: AdventureAtmosphereDTO | null = null;
   private freesoundConfigured: boolean | null = null;
+  private integrationsConfig: ApiIntegrationsConfigDTO | null = null;
+  private showFreesoundKeyPanel = false;
   private freesoundTestQuery = 'sword';
   private freesoundTestResults: FreesoundResultDTO[] = [];
   private lastState: ApisViewState | null = null;
@@ -44,6 +47,7 @@ export class ApisView {
 
   public async render(state: ApisViewState): Promise<void> {
     this.lastState = state;
+    const isDm = state.currentUser.role === 'DM';
     DomHelper.clear(this.container);
 
     try {
@@ -51,6 +55,16 @@ export class ApisView {
       this.freesoundConfigured = fsStatus.configured;
     } catch {
       this.freesoundConfigured = false;
+    }
+
+    if (isDm) {
+      try {
+        this.integrationsConfig = await this.api.getIntegrationsConfig();
+      } catch {
+        this.integrationsConfig = null;
+      }
+    } else {
+      this.integrationsConfig = null;
     }
 
     this.container.appendChild(
@@ -69,7 +83,7 @@ export class ApisView {
     leftCol.appendChild(this.buildTranslationCard());
 
     rightCol.appendChild(this.buildAtmosphereCard());
-    rightCol.appendChild(this.buildFreesoundCard());
+    rightCol.appendChild(this.buildFreesoundCard(isDm));
     rightCol.appendChild(this.buildWhatsAppLogsCard(state));
 
     grid.append(leftCol, rightCol);
@@ -89,7 +103,7 @@ export class ApisView {
           }),
           DomHelper.createElement('span', {
             className: 'vtt-badge vtt-badge-neutral',
-            text: 'RF08'
+            text: 'RF08 • Pública'
           })
         ]
       })
@@ -324,7 +338,7 @@ export class ApisView {
           }),
           DomHelper.createElement('span', {
             className: 'vtt-badge vtt-badge-neutral',
-            text: 'RF09'
+            text: 'RF09 • Pública'
           })
         ]
       })
@@ -383,7 +397,7 @@ export class ApisView {
           }),
           DomHelper.createElement('span', {
             className: 'vtt-badge vtt-badge-neutral',
-            text: 'RF11'
+            text: 'RF11 • Pública'
           })
         ]
       })
@@ -536,9 +550,43 @@ export class ApisView {
     return card;
   }
 
-  private buildFreesoundCard(): HTMLElement {
+  private buildFreesoundCard(isDm: boolean): HTMLElement {
     const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
     const isConfigured = Boolean(this.freesoundConfigured);
+    const fsMeta = this.integrationsConfig?.freesound;
+    const statusText = isConfigured
+      ? fsMeta
+        ? `Configurada (${DomHelper.formatApiSourceLabel(fsMeta.source)})`
+        : 'Configurada'
+      : 'Não configurada';
+
+    const headerRight = DomHelper.createElement('div', {
+      className: 'd-flex align-items-center gap-2 flex-shrink-0',
+      children: [
+        DomHelper.createElement('span', {
+          className: `vtt-badge ${isConfigured ? 'vtt-badge-success' : 'vtt-badge-warning'}`,
+          text: statusText
+        })
+      ]
+    });
+
+    if (isDm) {
+      const cfgToggleBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall',
+        attrs: { type: 'button', title: 'Configurar chave da Freesound API' },
+        children: [
+          DomHelper.icon('bi-key-fill', 'me-1'),
+          this.showFreesoundKeyPanel ? 'Ocultar' : 'Chave'
+        ]
+      });
+      cfgToggleBtn.addEventListener('click', () => {
+        this.showFreesoundKeyPanel = !this.showFreesoundKeyPanel;
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+      headerRight.appendChild(cfgToggleBtn);
+    }
 
     card.appendChild(
       DomHelper.createElement('div', {
@@ -548,19 +596,94 @@ export class ApisView {
             className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
             children: [DomHelper.icon('bi-soundwave'), 'Freesound API (SFX)']
           }),
-          DomHelper.createElement('span', {
-            className: `vtt-badge ${isConfigured ? 'vtt-badge-success' : 'vtt-badge-warning'}`,
-            text: isConfigured ? 'Configurada' : 'Não configurada'
-          })
+          headerRight
         ]
       })
     );
 
-    if (!isConfigured) {
+    if (isDm && (!isConfigured || this.showFreesoundKeyPanel)) {
+      const keyBox = DomHelper.createElement('form', { className: 'vtt-subcard p-2 px-3 mb-3' });
+      keyBox.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted mb-2',
+          text: fsMeta?.maskedApiKey
+            ? `Chave atual (${DomHelper.formatApiSourceLabel(fsMeta.source)}): ${fsMeta.maskedApiKey}. Cole abaixo para substituir:`
+            : 'Cole sua FREESOUND_API_KEY abaixo (obtenha gratuitamente em freesound.org/apiv2/apply/). Não é necessário reiniciar o app.'
+        })
+      );
+
+      const secretField = DomHelper.createSecretInputGroup({
+        placeholder: fsMeta?.maskedApiKey ? `Atual: ${fsMeta.maskedApiKey}` : 'Cole sua FREESOUND_API_KEY',
+        maxLength: 300
+      });
+      const keyActions = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2 mt-2' });
+      const saveKeyBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm flex-grow-1',
+        attrs: { type: 'submit' },
+        children: [DomHelper.icon('bi-check2-circle', 'me-1'), 'Salvar Chave']
+      });
+      keyActions.appendChild(saveKeyBtn);
+
+      if (fsMeta?.source === 'app') {
+        const clearBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-danger-outline btn-sm',
+          attrs: { type: 'button' },
+          text: 'Limpar'
+        });
+        clearBtn.addEventListener('click', () => {
+          void (async () => {
+            try {
+              await this.api.resetIntegrationsConfig('freesound');
+              this.showFreesoundKeyPanel = false;
+              DomHelper.showToast('Chave salva no app removida.', 'info');
+              if (this.lastState) {
+                await this.render(this.lastState);
+              }
+            } catch (error) {
+              DomHelper.showToast(
+                error instanceof Error ? error.message : 'Erro ao limpar chave Freesound.',
+                'danger'
+              );
+            }
+          })();
+        });
+        keyActions.appendChild(clearBtn);
+      }
+
+      keyBox.append(secretField.group, keyActions);
+      keyBox.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const rawKey = secretField.input.value.trim();
+        if (!rawKey) {
+          DomHelper.showToast('Informe a FREESOUND_API_KEY antes de salvar.', 'warning');
+          return;
+        }
+        void (async () => {
+          try {
+            saveKeyBtn.disabled = true;
+            await this.api.saveIntegrationsConfig({ freesoundApiKey: rawKey });
+            this.showFreesoundKeyPanel = false;
+            DomHelper.showToast('Chave da Freesound API salva e ativada!', 'success');
+            if (this.lastState) {
+              await this.render(this.lastState);
+            }
+          } catch (error) {
+            DomHelper.showToast(
+              error instanceof Error ? error.message : 'Erro ao salvar chave Freesound.',
+              'danger'
+            );
+          } finally {
+            saveKeyBtn.disabled = false;
+          }
+        })();
+      });
+
+      card.appendChild(keyBox);
+    } else if (!isConfigured) {
       card.appendChild(
         DomHelper.createElement('div', {
           className: 'xsmall vtt-muted mb-2',
-          text: 'Defina FREESOUND_API_KEY no arquivo .env e reinicie o aplicativo para habilitar buscas de SFX.'
+          text: 'Peça ao Mestre (DM) para configurar a chave Freesound nas configurações do aplicativo.'
         })
       );
     }

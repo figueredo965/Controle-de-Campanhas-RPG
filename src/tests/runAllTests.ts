@@ -1,5 +1,6 @@
 import assert from 'assert';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { RowDataPacket } from 'mysql2/promise';
 import { DatabaseConnection } from '../database/DatabaseConnection';
@@ -15,6 +16,7 @@ import {
   VttSceneModel,
   VttTokenModel
 } from '../models/DomainModels';
+import { ApiConfigService, SecretCryptoAdapter } from '../services/ApiConfigService';
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
@@ -558,12 +560,113 @@ async function testAuthAndWhatsAppSecurity(): Promise<void> {
   assert(!masked.apiToken.includes('confidencial'));
   assert(masked.apiToken.endsWith('9988'));
 
-  // Freesound unconfigured check
+  // Freesound unconfigured + dynamic key update check
   const freesound = new FreesoundApiService('');
   assert.strictEqual(freesound.isConfigured(), false);
   await assert.rejects(() => freesound.searchSounds('sword'), /FREESOUND_API_KEY/);
+  freesound.setApiKey('dynamic_key_example_1234');
+  assert.strictEqual(freesound.isConfigured(), true);
+  freesound.setApiKey(undefined);
+  assert.strictEqual(freesound.isConfigured(), false);
 
   console.log('[TEST OK] AuthService (bcryptjs, sessão segura), WhatsAppNotificationService e FreesoundApiService');
+}
+
+function testApiConfigSecurity(): void {
+  const validator = new ValidationService();
+  assert.strictEqual(validator.validateApiResetScope('freesound'), 'freesound');
+  assert.throws(() => validator.validateApiResetScope('invalid'), ValidationError);
+
+  assert.throws(
+    () =>
+      validator.validateApiIntegrationsUpdateInput({
+        whatsapp: { apiUrl: 'javascript:alert(1)' }
+      }),
+    ValidationError
+  );
+
+  const validUpdate = validator.validateApiIntegrationsUpdateInput({
+    freesoundApiKey: '  fs_key_1234567890  ',
+    translationContactEmail: 'mestre@campanha.com',
+    whatsapp: {
+      provider: 'evolution',
+      apiUrl: 'https://evo.exemplo.com/',
+      apiToken: '****9988',
+      instanceName: 'mesa-principal'
+    }
+  });
+  assert.strictEqual(validUpdate.freesoundApiKey, 'fs_key_1234567890');
+  assert.strictEqual(validUpdate.translationContactEmail, 'mestre@campanha.com');
+  assert.strictEqual(validUpdate.whatsapp?.apiUrl, 'https://evo.exemplo.com');
+  assert.strictEqual(validUpdate.whatsapp?.apiToken, undefined, 'Máscara **** não deve sobrescrever token real');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-api-cfg-'));
+  const prevFsEnv = process.env.FREESOUND_API_KEY;
+  try {
+    process.env.FREESOUND_API_KEY = 'env_fallback_9999';
+    const fakeCrypto: SecretCryptoAdapter = {
+      isAvailable: () => true,
+      encrypt: (plain) => Buffer.from(`ENC:${plain}`, 'utf8').toString('base64'),
+      decrypt: (cipher) => {
+        const decoded = Buffer.from(cipher, 'base64').toString('utf8');
+        if (!decoded.startsWith('ENC:')) {
+          throw new Error('Invalid cipher');
+        }
+        return decoded.slice(4);
+      }
+    };
+
+    const filePath = path.join(tmpDir, 'api-credentials.json');
+    const cfgService = new ApiConfigService({ storageFilePath: filePath, cryptoAdapter: fakeCrypto });
+
+    const initial = cfgService.getMaskedConfig();
+    assert.strictEqual(initial.encryptionProtected, true);
+    assert.strictEqual(initial.freesound.source, 'env');
+    assert.strictEqual(initial.freesound.configured, true);
+
+    const saved = cfgService.saveConfig({
+      freesoundApiKey: 'app_secret_key_ABCD1234',
+      whatsapp: {
+        provider: 'cloud_api',
+        apiToken: 'wa_token_secret_5678',
+        phoneNumberId: '123456'
+      },
+      translationContactEmail: 'dm@mesa.rpg'
+    });
+    assert.strictEqual(saved.freesound.source, 'app');
+    assert(!saved.freesound.maskedApiKey.includes('secret'));
+    assert(saved.freesound.maskedApiKey.endsWith('1234'));
+    assert.strictEqual(saved.whatsapp.source, 'app');
+    assert(saved.whatsapp.maskedApiToken.endsWith('5678'));
+    assert.strictEqual(saved.translation.source, 'app');
+
+    const rawJson = fs.readFileSync(filePath, 'utf8');
+    assert(!rawJson.includes('app_secret_key_ABCD1234'), 'Chave não pode ficar em texto puro no arquivo!');
+    assert(!rawJson.includes('wa_token_secret_5678'), 'Token não pode ficar em texto puro no arquivo!');
+
+    const reloaded = new ApiConfigService({ storageFilePath: filePath, cryptoAdapter: fakeCrypto });
+    const resolved = reloaded.loadEffectiveSecrets();
+    assert.strictEqual(resolved.freesoundApiKey, 'app_secret_key_ABCD1234');
+    assert.strictEqual(resolved.whatsapp.apiToken, 'wa_token_secret_5678');
+    assert.strictEqual(resolved.translationContactEmail, 'dm@mesa.rpg');
+
+    const afterResetFs = reloaded.resetConfig('freesound');
+    assert.strictEqual(afterResetFs.freesound.source, 'env');
+    assert.strictEqual(afterResetFs.whatsapp.source, 'app');
+
+    const afterResetAll = reloaded.resetConfig('all');
+    assert.strictEqual(afterResetAll.whatsapp.source, 'none');
+    assert.strictEqual(afterResetAll.translation.source, 'none');
+  } finally {
+    if (prevFsEnv === undefined) {
+      delete process.env.FREESOUND_API_KEY;
+    } else {
+      process.env.FREESOUND_API_KEY = prevFsEnv;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log('[TEST OK] ApiConfigService (criptografia, precedência App > .env, mascaramento e reset)');
 }
 
 function testBuildArtifactsPresence(): void {
@@ -665,6 +768,7 @@ async function runAll(): Promise<void> {
   testDomainModels();
   testValidationSecurity();
   await testAuthAndWhatsAppSecurity();
+  testApiConfigSecurity();
   testBuildArtifactsPresence();
   await testDatabaseConnectivity();
   console.log('=== TODOS OS TESTES PASSARAM COM SUCESSO! ===');
