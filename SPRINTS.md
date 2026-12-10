@@ -19,7 +19,7 @@
 |---|---|
 | **Banco de Dados** | **MySQL remoto** usando as credenciais configuradas no `.env` (prevalece sobre a menção de SQLite no RNF03) |
 | **Autenticação** | **Haverá tela de Login e Cadastro** (`users` com hash `bcryptjs`, nunca texto puro) |
-| **API de Notificações (RF10)** | **WhatsApp** (`WhatsAppNotificationService` com provedores configuráveis e fallback de link oficial `wa.me`) |
+| **API de Notificações (RF10)** | **WhatsApp** (`WhatsAppNotificationService` exclusivo com **CallMeBot API** por jogador e fallback de link oficial `wa.me`) |
 | **Sistema de Áudio e Sonoplastia** | **Howler.js** no Renderer (trilhas locais/próprias em loop, camadas e *crossfade*) + **Freesound API** no Main via IPC (efeitos sonoros SFX sob demanda) |
 | **Tabletop / VTT Integrado** | **Konva.js** no Renderer em 5 camadas estilo **Owlbear Rodeo** (`map`, `grid`, `drawings`, `tokens`, `fog`), persistência no MySQL (`vtt_scenes`, `vtt_tokens`) e assets locais em `userData/vtt-assets` |
 | **Repositório GitHub** | `https://github.com/figueredo965/Controle-de-Campanhas-RPG.git` (branch `main`) |
@@ -316,3 +316,74 @@
 #### Critérios de Aceitação da Parte 3
 - Mestre (`DM`) configura Freesound e WhatsApp pela interface, testa imediatamente e mantém tudo salvo após reiniciar o aplicativo.
 - `npm run build` e `npm test` aprovados sem regressões.
+
+---
+
+## 📲 Ciclo 4 — Notificações WhatsApp via CallMeBot API (por Jogador) e Fallback `wa.me`
+
+> **Objetivo:** Substituir o fluxo legado de notificações (`cloud_api`, `evolution` e chave global) pela nova arquitetura baseada na **CallMeBot API** com `callmebot_apikey` individual por jogador e fallback automático de link oficial `wa.me` (conforme `Documentação_Notificações_API.md`).
+
+---
+
+### ✅ Sprint Notificações 1 — Banco de Dados, Contratos, Domínio, Repositório e Validação (Concluída)
+
+**Objetivo:** Preparar a persistência de `callmebot_apikey` no MySQL remoto, atualizar os contratos TypeScript compartilhados, o modelo de domínio `PlayerModel`, o repositório de jogadores e a validação de entradas.
+
+#### Escopo de Alterações
+| Alvo | Alteração |
+| :--- | :--- |
+| `src/database/SchemaManager.ts` | Adicionar `callmebot_apikey VARCHAR(64) NULL AFTER whatsapp_phone` na tabela `players` + migração idempotente `ensurePlayerCallMeBotColumn()` via `INFORMATION_SCHEMA.COLUMNS`. |
+| `src/shared/types.ts` | Incluir `callmebotApiKey?: string \| null` em `PlayerDTO`, `PlayerInput` e `CampaignPlayerDTO`; incluir `'FALLBACK'` e campos `providerUsed` / `fallbackUrl` em `WhatsAppSendResult`. |
+| `src/models/DomainModels.ts` | Adicionar `callmebotApiKey: string \| null` em `PlayerModel`, atualizar `toDTO()` e implementar `hasCallMeBotReady(): boolean`. |
+| `src/repositories/PlayerRepository.ts` | Ler e gravar `callmebot_apikey` em `findAll`, `findAllForPlayerUser`, `findById`, `listByCampaign`, `linkToCampaign`, `create` e `update`. |
+| `src/services/ValidationService.ts` | Implementar `validateCallMeBotApiKey(...)` (opcional, formato seguro sem espaços/caracteres de controle) e integrar em `validatePlayerInput`. |
+| `src/tests/runAllTests.ts` | Adicionar testes unitários de `PlayerModel.hasCallMeBotReady()`, `ValidationService` para `callmebotApiKey` e verificação da coluna `players.callmebot_apikey` no MySQL. |
+
+#### Critérios de Aceitação da Sprint Notificações 1
+- Coluna `callmebot_apikey` criada de forma idempotente no MySQL remoto sem perda de dados.
+- `ValidationService` valida `callmebotApiKey` e rejeita formatos inválidos.
+- `tsc --noEmit` (Main/Renderer), `npm run build` e `npm test` aprovados sem regressões.
+
+---
+
+### ✅ Sprint Notificações 2 — Serviço CallMeBot por Jogador, Remoção de Provedores Legados, IPC e Configurações (Concluída)
+
+**Objetivo:** Substituir os provedores antigos (`cloud_api`, `evolution` e token global) deixando exclusivamente **`callmebot`** (por jogador) e **`link_only` (`wa.me`)**, implementar o disparo HTTP no *Main* com cadência e sigilo de `apikey`, atualizar os handlers IPC e adaptar `SettingsView`.
+
+#### Escopo de Alterações
+| Alvo | Alteração |
+| :--- | :--- |
+| `src/shared/types.ts` | Restringir `WhatsAppProvider = 'callmebot' \| 'link_only'` e simplificar `WhatsAppConfig` / `WhatsAppIntegrationConfigDTO` para `provider` e `apiUrl`. |
+| `src/services/ApiConfigService.ts` | Remover `cloud_api`, `evolution`, `phoneNumberId`, `instanceName` e `apiToken` global; manter apenas `callmebot` (padrão) e `link_only`. |
+| `src/services/ValidationService.ts` | Restringir `VALID_WHATSAPP_PROVIDERS` a `['callmebot', 'link_only']` e remover validações dos campos legados. |
+| `src/services/WhatsAppNotificationService.ts` | Reescrever fluxo usando `callmebotApiKey` individual por `WhatsAppRecipient`: normalização BR com prefixo `55` (apenas dígitos, sem `+`), montagem com `URL`/`URLSearchParams`, timeout `12000ms` (`AbortSignal.timeout`), validação de resposta (`"Message queued"` / `"ERROR"` / `"APIKey is invalid"` / `"Phone number not found"`), cadência `1200ms` entre disparos em lote, fallback automático `'FALLBACK'` para `wa.me` e sanitização estrita de `apikey`. |
+| `src/main/IpcController.ts` | Atualizar `API_WHATSAPP_SET_CONFIG` e `API_WHATSAPP_SEND_REMINDER` para passar `callmebotApiKey` dos jogadores ativos, registrar `notification_logs` com `CALLMEBOT` / `WA_ME_FALLBACK` (sem expor `apikey`) e marcar `reminder_sent`. |
+| `src/renderer/views/SettingsView.ts` | Exibir exclusivamente **`CallMeBot (WhatsApp Automático)`** e **`Link Manual (wa.me)`**, removendo campos de `cloud_api` e `evolution`. |
+| `.env.example` | Atualizar comentários de `WHATSAPP_PROVIDER=callmebot\|link_only` removendo variáveis antigas de Cloud API e Evolution API. |
+| `src/tests/apiSmokeTest.ts` e `src/tests/runAllTests.ts` | Atualizar testes de `ApiConfigService` / `WhatsAppNotificationService` e validar normalização `(19) 99999-8888` → `5519999998888`, fallback `wa.me`, disparo CallMeBot mockado e não exposição de `apikey`. |
+
+#### Critérios de Aceitação da Sprint Notificações 2
+- Nenhum código ou UI referencia `cloud_api` ou `evolution`.
+- Jogador com `callmebotApiKey` recebe via CallMeBot; jogador sem chave gera `FALLBACK` `wa.me` sem abortar o lote.
+- Nenhuma `callmebotApiKey` aparece em logs ou mensagens de erro.
+- `tsc --noEmit` (Main/Renderer), `npm run build` e `npm test` aprovados.
+
+---
+
+### ✅ Sprint Notificações 3 — Interface VTT (`PlayersView`, `SessionView`, `DomHelper`) e Validação Final (Concluída)
+
+**Objetivo:** Atualizar a interface de Jogadores e Sessões para cadastro seguro da `callmebotApiKey` (com guia de ativação e badges) e resumo claro de disparos automáticos vs links manuais, finalizando documentação e testes.
+
+#### Escopo de Alterações
+| Alvo | Alteração |
+| :--- | :--- |
+| `src/renderer/utils/DomHelper.ts` | Mapear status `'FALLBACK'` em `getStatusBadgeClass` para exibição padronizada em resultados e logs. |
+| `src/renderer/views/PlayersView.ts` | Adicionar campo **"CallMeBot API Key (WhatsApp)"** (`type="password"` com alternância mostrar/ocultar), ajuda colapsável com os 3 passos de ativação no WhatsApp, permissão de edição para `DM` (todos) e `PLAYER` (próprio perfil), e badge `WhatsApp Auto` vs `Link Manual` nos cards. |
+| `src/renderer/views/SessionView.ts` | Exibir resumo consolidado após disparo (ex.: *"3 enviados automaticamente via CallMeBot, 1 link manual gerado"*) e oferecer botão de abrir `wa.me` apenas para quem não ativou a `callmebotApiKey` / caiu em fallback. |
+| `README.md` e `Sprints.md` | Atualizar tabela RF10 no `README.md` (somente CallMeBot + `wa.me`) e marcar as Sprints do Ciclo 4 como concluídas (`✅`). |
+| `src/tests/runAllTests.ts` | Verificação final de todos os cenários do checklist da Seção 7 de `Documentação_Notificações_API.md`. |
+
+#### Critérios de Aceitação da Sprint Notificações 3
+- `DM` e `PLAYER` (no próprio perfil) conseguem cadastrar/editar `callmebotApiKey` com segurança e visualizar o badge correto.
+- `SessionView` exibe resumo objetivo do envio misto (automático + fallback manual) e abre `wa.me` somente para pendentes.
+- Checklist completo aprovado (`tsc --noEmit` Main e Renderer, `npm run build`, `npm test`).
