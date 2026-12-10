@@ -173,13 +173,19 @@ export class ApisView {
         className: 'vtt-subcard p-2 px-3',
         children: [
           DomHelper.createElement('div', {
-            className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-1',
+            className: 'vtt-card-row align-items-center mb-1',
             children: [
-              DomHelper.createElement('strong', { className: 'small text-gold', text: item.name }),
-              DomHelper.createElement('span', { className: 'vtt-badge vtt-badge-neutral', text: item.category })
+              DomHelper.createElement('strong', {
+                className: 'small text-gold vtt-card-row-content vtt-wrap-text',
+                text: item.name
+              }),
+              DomHelper.createElement('span', {
+                className: 'vtt-badge vtt-badge-neutral flex-shrink-0',
+                text: item.category
+              })
             ]
           }),
-          DomHelper.createElement('div', { className: 'xsmall vtt-muted mb-2', text: item.summary }),
+          DomHelper.createElement('div', { className: 'xsmall vtt-muted vtt-wrap-text mb-2', text: item.summary }),
           descText
             ? DomHelper.createElement('p', {
                 className: 'xsmall rpg-pre mb-2',
@@ -223,7 +229,7 @@ export class ApisView {
     });
 
     const closeBtn = DomHelper.createElement('button', {
-      className: 'btn btn-vtt-outline btn-sm xsmall',
+      className: 'btn btn-vtt-outline btn-sm xsmall flex-shrink-0',
       attrs: { type: 'button' },
       text: 'Fechar'
     });
@@ -236,12 +242,13 @@ export class ApisView {
 
     details.appendChild(
       DomHelper.createElement('div', {
-        className: 'd-flex justify-content-between align-items-start gap-2 mb-2',
+        className: 'vtt-card-row mb-2',
         children: [
           DomHelper.createElement('div', {
+            className: 'vtt-card-row-content min-w-0',
             children: [
-              DomHelper.createElement('div', { className: 'fw-bold text-gold', text: item.name }),
-              DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: item.summary })
+              DomHelper.createElement('div', { className: 'fw-bold text-gold vtt-wrap-text', text: item.name }),
+              DomHelper.createElement('div', { className: 'xsmall vtt-muted vtt-wrap-text', text: item.summary })
             ]
           }),
           closeBtn
@@ -491,29 +498,33 @@ export class ApisView {
 
     const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
     for (const log of state.logs.slice(0, 12)) {
+      const recipientLabel = log.playerName ?? log.recipientPhone;
+      const logMeta = `${DomHelper.formatDateTime(log.sentAt)} • ${log.responseInfo}`;
       list.appendChild(
         DomHelper.createElement('div', {
           className: 'vtt-subcard p-2 px-3',
           children: [
             DomHelper.createElement('div', {
-              className: 'd-flex justify-content-between align-items-center gap-2',
+              className: 'vtt-card-row align-items-center',
               children: [
                 DomHelper.createElement('strong', {
-                  className: 'small text-truncate',
-                  text: log.playerName ?? log.recipientPhone
+                  className: 'small vtt-truncate-line vtt-card-row-content',
+                  text: recipientLabel,
+                  attrs: { title: recipientLabel }
                 }),
                 DomHelper.createElement('span', {
-                  className: DomHelper.getStatusBadgeClass(log.status),
+                  className: `${DomHelper.getStatusBadgeClass(log.status)} flex-shrink-0`,
                   text: log.status
                 })
               ]
             }),
             DomHelper.createElement('div', {
-              className: 'xsmall vtt-muted text-truncate',
-              text: `${DomHelper.formatDateTime(log.sentAt)} • ${log.responseInfo}`
+              className: 'xsmall vtt-muted vtt-truncate-line',
+              text: logMeta,
+              attrs: { title: logMeta }
             }),
             DomHelper.createElement('div', {
-              className: 'xsmall mt-1 text-truncate',
+              className: 'xsmall mt-1 vtt-wrap-text',
               text: log.message
             })
           ]
@@ -601,6 +612,7 @@ export class ApisView {
       const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
       for (const item of this.freesoundTestResults) {
         const previewUrl = item.previewMp3 || item.previewOgg;
+        const licenseLabel = item.license || 'CC';
         const previewBtn = DomHelper.createElement('button', {
           className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall flex-shrink-0',
           attrs: { type: 'button' },
@@ -615,22 +627,31 @@ export class ApisView {
 
         list.appendChild(
           DomHelper.createElement('div', {
-            className: 'vtt-subcard p-2 px-3 d-flex align-items-center justify-content-between gap-2',
+            className: 'vtt-subcard p-2 px-3 vtt-card-row align-items-center',
             children: [
               DomHelper.createElement('div', {
-                className: 'min-w-0',
+                className: 'vtt-card-row-content min-w-0',
                 children: [
                   DomHelper.createElement('div', {
-                    className: 'small fw-semibold text-truncate',
-                    text: item.name
+                    className: 'small fw-semibold vtt-wrap-text',
+                    text: item.name,
+                    attrs: { title: item.name }
                   }),
                   DomHelper.createElement('div', {
-                    className: 'xsmall vtt-muted text-truncate',
-                    text: `${item.duration.toFixed(1)}s • ${item.username} • ${item.license || 'CC'}`
+                    className: 'xsmall vtt-muted vtt-wrap-text',
+                    text: `${item.duration.toFixed(1)}s • ${item.username}`
+                  }),
+                  DomHelper.createElement('div', {
+                    className: 'xsmall vtt-muted vtt-truncate-line',
+                    text: licenseLabel,
+                    attrs: { title: licenseLabel }
                   })
                 ]
               }),
-              previewBtn
+              DomHelper.createElement('div', {
+                className: 'vtt-card-row-actions flex-shrink-0',
+                children: [previewBtn]
+              })
             ]
           })
         );

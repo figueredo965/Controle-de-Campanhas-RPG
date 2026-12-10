@@ -526,12 +526,53 @@ body {
 }
 
 /* Cards e Superfícies */
+.min-w-0 {
+  min-width: 0 !important;
+}
+
+.vtt-wrap-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.vtt-truncate-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vtt-card-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vtt-card-row-content {
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vtt-card-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
 .vtt-card,
 .rpg-card {
   background-color: var(--vtt-panel);
   border: 1px solid var(--vtt-border);
   border-radius: 8px;
   color: var(--vtt-text);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .vtt-subcard,
@@ -539,6 +580,8 @@ body {
   background-color: var(--vtt-panel-elevated);
   border: 1px solid var(--vtt-border);
   border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
   transition: border-color var(--vtt-transition), background-color var(--vtt-transition);
 }
 
@@ -791,6 +834,7 @@ body {
 
 .rpg-pre {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
   font-size: 0.87rem;
   margin-bottom: 0;

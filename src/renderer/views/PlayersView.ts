@@ -179,28 +179,33 @@ export class PlayersView {
     const list = DomHelper.createElement('div', { className: 'vstack gap-3' });
     for (const lp of state.linkedPlayers) {
       const associatedChars = state.characters.filter((c) => c.playerId === lp.playerId);
+      const participantContact = `${lp.whatsappPhone}${lp.email ? ` • ${lp.email}` : ''}`;
 
       const box = DomHelper.createElement('div', { className: 'vtt-subcard p-3' });
       const top = DomHelper.createElement('div', {
-        className: 'd-flex flex-wrap justify-content-between align-items-start gap-2 mb-2',
+        className: 'vtt-card-row mb-2',
         children: [
           DomHelper.createElement('div', {
-            className: 'd-flex align-items-center gap-2 min-w-0',
+            className: 'd-flex align-items-center gap-2 vtt-card-row-content min-w-0',
             children: [
               DomHelper.createElement('div', {
                 className: 'vtt-portrait',
                 text: DomHelper.getInitials(lp.playerName)
               }),
               DomHelper.createElement('div', {
-                className: 'min-w-0',
+                className: 'vtt-card-row-content min-w-0',
                 children: [
-                  DomHelper.createElement('div', { className: 'fw-semibold', text: lp.playerName }),
                   DomHelper.createElement('div', {
-                    className: 'xsmall vtt-muted text-truncate',
-                    text: `${lp.whatsappPhone}${lp.email ? ` • ${lp.email}` : ''}`
+                    className: 'fw-semibold vtt-wrap-text',
+                    text: lp.playerName
                   }),
                   DomHelper.createElement('div', {
-                    className: 'xsmall vtt-muted',
+                    className: 'xsmall vtt-muted vtt-truncate-line',
+                    text: participantContact,
+                    attrs: { title: participantContact }
+                  }),
+                  DomHelper.createElement('div', {
+                    className: 'xsmall vtt-muted vtt-wrap-text',
                     text: `Na mesa desde ${DomHelper.formatDateOnly(lp.joinedAt)}`
                   })
                 ]
@@ -210,7 +215,9 @@ export class PlayersView {
         ]
       });
 
-      const rightControls = DomHelper.createElement('div', { className: 'd-flex align-items-center gap-2' });
+      const rightControls = DomHelper.createElement('div', {
+        className: 'vtt-card-row-actions gap-2 flex-shrink-0'
+      });
       rightControls.appendChild(
         DomHelper.createElement('span', {
           className: lp.isActive ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',
@@ -252,7 +259,7 @@ export class PlayersView {
       } else {
         for (const ch of associatedChars) {
           const chip = DomHelper.createElement('button', {
-            className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall',
+            className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall mw-100 vtt-wrap-text text-start',
             attrs: { type: 'button' },
             children: [
               DomHelper.icon(DomHelper.getClassIcon(ch.characterClass), 'me-1 text-gold'),
@@ -315,22 +322,28 @@ export class PlayersView {
           player.email.toLowerCase() === state.currentUser.email.toLowerCase());
 
       const charCount = state.characters.filter((c) => c.playerId === player.id).length;
+      const contactText = `${player.whatsappPhone}${player.email ? ` • ${player.email}` : ''}`;
+      const notesText = `${charCount} ficha(s) na mesa${player.notes ? ` • ${player.notes}` : ''}`;
 
       const row = DomHelper.createElement('div', {
-        className: 'vtt-subcard p-2 px-3 d-flex justify-content-between align-items-center gap-2',
+        className: 'vtt-subcard p-2 px-3 vtt-card-row',
         children: [
           DomHelper.createElement('div', {
-            className: 'min-w-0',
+            className: 'vtt-card-row-content min-w-0',
             children: [
-              DomHelper.createElement('div', { className: 'fw-semibold small text-truncate', text: player.name }),
               DomHelper.createElement('div', {
-                className: 'xsmall vtt-muted text-truncate',
-                text: `${player.whatsappPhone}${player.email ? ` • ${player.email}` : ''}`
+                className: 'fw-semibold small vtt-wrap-text',
+                text: player.name
+              }),
+              DomHelper.createElement('div', {
+                className: 'xsmall vtt-muted vtt-truncate-line',
+                text: contactText,
+                attrs: { title: contactText }
               }),
               player.notes || charCount > 0
                 ? DomHelper.createElement('div', {
-                    className: 'xsmall vtt-muted text-truncate',
-                    text: `${charCount} ficha(s) na mesa${player.notes ? ` • ${player.notes}` : ''}`
+                    className: 'xsmall vtt-muted vtt-wrap-text',
+                    text: notesText
                   })
                 : null
             ]
@@ -338,7 +351,9 @@ export class PlayersView {
         ]
       });
 
-      const acts = DomHelper.createElement('div', { className: 'd-flex gap-1 flex-shrink-0' });
+      const acts = DomHelper.createElement('div', {
+        className: 'vtt-card-row-actions flex-shrink-0'
+      });
       if (canEdit) {
         const editBtn = DomHelper.createElement('button', {
           className: 'btn btn-vtt-outline btn-sm',
