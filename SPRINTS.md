@@ -282,7 +282,7 @@
 
 ---
 
-### 🔄 Parte 2 (Sprint APIs 2) — Ponte Electron (`MainApplication`, `IpcController`, `preload`) e `ApiClient` (Em execução)
+### ✅ Parte 2 (Sprint APIs 2) — Ponte Electron (`MainApplication`, `IpcController`, `preload`) e `ApiClient` (Concluída)
 
 **Objetivo:** Integrar o `ApiConfigService` ao ciclo de vida do Electron, expor os handlers IPC restritos ao perfil `DM`, sincronizar os serviços em tempo real ao salvar/resetar e adicionar wrappers tipados no `ApiClient`.
 
@@ -300,7 +300,7 @@
 
 ---
 
-### ⏳ Parte 3 (Sprint APIs 3) — Interface VTT (`SettingsView` e `ApisView`), Testes Automatizados e Validação Final (Pendente)
+### 🔄 Parte 3 (Sprint APIs 3) — Interface VTT (`SettingsView` e `ApisView`), Testes Automatizados e Validação Final (Em execução)
 
 **Objetivo:** Disponibilizar formulários intuitivos e seguros na interface para cadastro/remoção de chaves sem abrir o código, validar com testes automatizados e executar verificação completa.
 

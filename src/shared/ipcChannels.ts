@@ -1,5 +1,8 @@
 import {
   AdventureAtmosphereDTO,
+  ApiIntegrationsConfigDTO,
+  ApiIntegrationsUpdateInput,
+  ApiResetScope,
   AuthSession,
   CampaignAudioTrackDTO,
   CampaignAudioTrackInput,
@@ -85,6 +88,9 @@ export const IPC_CHANNELS = {
   API_WHATSAPP_LOGS: 'api:whatsapp-logs',
   API_UTILITY_ATMOSPHERE: 'api:utility-atmosphere',
   API_UTILITY_COINS: 'api:utility-coins',
+  API_CONFIG_GET: 'api:config-get',
+  API_CONFIG_SAVE: 'api:config-save',
+  API_CONFIG_RESET: 'api:config-reset',
 
   AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
   AUDIO_FREESOUND_STATUS: 'audio:freesound-status',
@@ -166,6 +172,9 @@ export interface DndDesktopBridge {
     listWhatsAppLogs(campaignId: number): Promise<IpcResult<NotificationLogDTO[]>>;
     getAtmosphere(cityName: string): Promise<IpcResult<AdventureAtmosphereDTO>>;
     convertCoins(pp: number, gp: number, ep: number, sp: number, cp: number): Promise<IpcResult<CurrencyConversionDTO>>;
+    getIntegrationsConfig(): Promise<IpcResult<ApiIntegrationsConfigDTO>>;
+    saveIntegrationsConfig(input: ApiIntegrationsUpdateInput): Promise<IpcResult<ApiIntegrationsConfigDTO>>;
+    resetIntegrationsConfig(scope?: ApiResetScope): Promise<IpcResult<ApiIntegrationsConfigDTO>>;
   };
   audio: {
     getFreesoundStatus(): Promise<IpcResult<{ configured: boolean }>>;

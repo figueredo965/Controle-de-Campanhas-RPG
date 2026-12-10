@@ -5,6 +5,8 @@ import type {
   SendWhatsAppReminderPayload
 } from '../shared/ipcChannels';
 import type {
+  ApiIntegrationsUpdateInput,
+  ApiResetScope,
   CampaignAudioTrackInput,
   CampaignInput,
   CharacterInput,
@@ -74,6 +76,9 @@ const CHANNELS: typeof IPC_CHANNELS = {
   API_WHATSAPP_LOGS: 'api:whatsapp-logs',
   API_UTILITY_ATMOSPHERE: 'api:utility-atmosphere',
   API_UTILITY_COINS: 'api:utility-coins',
+  API_CONFIG_GET: 'api:config-get',
+  API_CONFIG_SAVE: 'api:config-save',
+  API_CONFIG_RESET: 'api:config-reset',
 
   AUDIO_SEARCH_FREESOUND: 'audio:search-freesound',
   AUDIO_FREESOUND_STATUS: 'audio:freesound-status',
@@ -160,7 +165,12 @@ const dndDesktopBridge: DndDesktopBridge = {
     listWhatsAppLogs: (campaignId: number) => invoke(CHANNELS.API_WHATSAPP_LOGS, campaignId),
     getAtmosphere: (cityName: string) => invoke(CHANNELS.API_UTILITY_ATMOSPHERE, cityName),
     convertCoins: (pp: number, gp: number, ep: number, sp: number, cp: number) =>
-      invoke(CHANNELS.API_UTILITY_COINS, pp, gp, ep, sp, cp)
+      invoke(CHANNELS.API_UTILITY_COINS, pp, gp, ep, sp, cp),
+    getIntegrationsConfig: () => invoke(CHANNELS.API_CONFIG_GET),
+    saveIntegrationsConfig: (input: ApiIntegrationsUpdateInput) =>
+      invoke(CHANNELS.API_CONFIG_SAVE, input),
+    resetIntegrationsConfig: (scope?: ApiResetScope) =>
+      invoke(CHANNELS.API_CONFIG_RESET, scope)
   },
   audio: {
     getFreesoundStatus: () => invoke(CHANNELS.AUDIO_FREESOUND_STATUS),

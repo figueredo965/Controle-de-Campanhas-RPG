@@ -1,6 +1,9 @@
 import type { DndDesktopBridge, SendWhatsAppReminderPayload } from '../../shared/ipcChannels';
 import type {
   AdventureAtmosphereDTO,
+  ApiIntegrationsConfigDTO,
+  ApiIntegrationsUpdateInput,
+  ApiResetScope,
   AuthSession,
   CampaignAudioTrackDTO,
   CampaignAudioTrackInput,
@@ -277,6 +280,31 @@ export class ApiClient {
     return this.unwrap(
       await this.bridge.apis.convertCoins(pp, gp, ep, sp, cp),
       'Falha ao converter moedas.'
+    );
+  }
+
+  public async getIntegrationsConfig(): Promise<ApiIntegrationsConfigDTO> {
+    return this.unwrap(
+      await this.bridge.apis.getIntegrationsConfig(),
+      'Falha ao carregar configurações de APIs.'
+    );
+  }
+
+  public async saveIntegrationsConfig(
+    input: ApiIntegrationsUpdateInput
+  ): Promise<ApiIntegrationsConfigDTO> {
+    return this.unwrap(
+      await this.bridge.apis.saveIntegrationsConfig(input),
+      'Falha ao salvar configurações de APIs.'
+    );
+  }
+
+  public async resetIntegrationsConfig(
+    scope: ApiResetScope = 'all'
+  ): Promise<ApiIntegrationsConfigDTO> {
+    return this.unwrap(
+      await this.bridge.apis.resetIntegrationsConfig(scope),
+      'Falha ao restaurar configurações de APIs.'
     );
   }
 

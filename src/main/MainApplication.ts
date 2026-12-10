@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -14,6 +14,7 @@ import { SessionRepository } from '../repositories/SessionRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { VttRepository } from '../repositories/VttRepository';
 import { AuthService } from '../services/AuthService';
+import { ApiConfigService } from '../services/ApiConfigService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
 import { TranslationApiService } from '../services/TranslationApiService';
@@ -93,15 +94,34 @@ export class MainApplication {
 
     const validationService = new ValidationService();
     const authService = new AuthService(userRepository, validationService);
+    const apiConfigService = new ApiConfigService({
+      storageFilePath: path.join(app.getPath('userData'), 'api-credentials.json'),
+      cryptoAdapter: {
+        isAvailable: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (plainText: string) => safeStorage.encryptString(plainText).toString('base64'),
+        decrypt: (cipherText: string) =>
+          safeStorage.decryptString(Buffer.from(cipherText, 'base64'))
+      }
+    });
+    const resolvedSecrets = apiConfigService.loadEffectiveSecrets();
+
     const dndRulesApiService = new DndRulesApiService();
-    const translationApiService = new TranslationApiService();
+    const translationApiService = new TranslationApiService({
+      contactEmail: resolvedSecrets.translationContactEmail || undefined
+    });
     const whatsAppNotificationService = new WhatsAppNotificationService();
+    if (resolvedSecrets.hasAppWhatsAppOverride) {
+      whatsAppNotificationService.setPersistentConfig(resolvedSecrets.whatsapp);
+    }
     const utilityApiService = new UtilityApiService();
-    const freesoundApiService = new FreesoundApiService(process.env.FREESOUND_API_KEY);
+    const freesoundApiService = new FreesoundApiService(
+      resolvedSecrets.freesoundApiKey || process.env.FREESOUND_API_KEY
+    );
 
     this.ipcController = new IpcController({
       authService,
       validationService,
+      apiConfigService,
       campaignRepository,
       playerRepository,
       characterRepository,

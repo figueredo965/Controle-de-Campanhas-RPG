@@ -11,6 +11,7 @@ import { PlayerRepository } from '../repositories/PlayerRepository';
 import { SessionRepository } from '../repositories/SessionRepository';
 import { VttRepository } from '../repositories/VttRepository';
 import { AuthError, AuthService } from '../services/AuthService';
+import { ApiConfigService } from '../services/ApiConfigService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
 import { TranslationApiService } from '../services/TranslationApiService';
@@ -19,6 +20,8 @@ import { ValidationError, ValidationService } from '../services/ValidationServic
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
 import { IPC_CHANNELS, SendWhatsAppReminderPayload } from '../shared/ipcChannels';
 import {
+  ApiIntegrationsUpdateInput,
+  ApiResetScope,
   CampaignAudioTrackInput,
   CampaignDTO,
   CampaignInput,
@@ -47,6 +50,7 @@ import {
 export interface IpcControllerDependencies {
   authService: AuthService;
   validationService: ValidationService;
+  apiConfigService: ApiConfigService;
   campaignRepository: CampaignRepository;
   playerRepository: PlayerRepository;
   characterRepository: CharacterRepository;
@@ -714,6 +718,41 @@ export class IpcController {
         this.requireUser();
         return this.deps.utilityApiService.convertCurrency(pp, gp, ep, sp, cp);
       }
+    );
+
+    this.handle(IPC_CHANNELS.API_CONFIG_GET, async () => {
+      this.requireDm();
+      return this.deps.apiConfigService.getMaskedConfig();
+    });
+
+    this.handle(
+      IPC_CHANNELS.API_CONFIG_SAVE,
+      async (_event, input: ApiIntegrationsUpdateInput) => {
+        this.requireDm();
+        const validated = this.deps.validationService.validateApiIntegrationsUpdateInput(input);
+        const masked = this.deps.apiConfigService.saveConfig(validated);
+        this.applyResolvedApiSecrets();
+        return masked;
+      }
+    );
+
+    this.handle(IPC_CHANNELS.API_CONFIG_RESET, async (_event, scope: ApiResetScope = 'all') => {
+      this.requireDm();
+      const safeScope = this.deps.validationService.validateApiResetScope(scope);
+      const masked = this.deps.apiConfigService.resetConfig(safeScope);
+      this.applyResolvedApiSecrets();
+      return masked;
+    });
+  }
+
+  private applyResolvedApiSecrets(): void {
+    const resolved = this.deps.apiConfigService.loadEffectiveSecrets();
+    this.deps.freesoundApiService.setApiKey(resolved.freesoundApiKey || undefined);
+    this.deps.whatsAppNotificationService.setPersistentConfig(
+      resolved.hasAppWhatsAppOverride ? resolved.whatsapp : null
+    );
+    this.deps.translationApiService.setContactEmail(
+      resolved.translationContactEmail || undefined
     );
   }
 
