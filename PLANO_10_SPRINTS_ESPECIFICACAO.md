@@ -172,6 +172,7 @@ flowchart LR
   git push origin main
   ```
   *(Confirmar que `.env` não está staged e que o remote `origin` aponta para `https://github.com/figueredo965/Controle-de-Campanhas-RPG.git`.)*
+- **Status atual:** `[PARCIALMENTE VALIDADO — COMMIT c41af9f]` — Código entregue, `tsc --noEmit` (Main/Renderer) e `npm run build` aprovados, **9/10 suítes** do `npm test` aprovadas. Pendências bloqueadas pelo `ETIMEDOUT` do MySQL remoto consolidadas na seção **Pendências e Bloqueios das Sprints 1 e 2** abaixo.
 
 ---
 
@@ -206,6 +207,7 @@ flowchart LR
   git commit -m "feat(systems): implementa SystemSchema multi-sistema, construtor proprio e loader JSON (Sprint 2)"
   git push origin main
   ```
+- **Status atual:** `[PARCIALMENTE VALIDADO — COMMIT 570331a]` — Código entregue, `tsc --noEmit` (Main/Renderer) e `npm run build` aprovados, **10/10 suítes unitárias/segurança/plugins/IPC/build** aprovadas com `SKIP_DB_TEST=1`. Pendências bloqueadas pelo `ETIMEDOUT` do MySQL remoto consolidadas na seção **Pendências e Bloqueios das Sprints 1 e 2** abaixo.
 
 ---
 
@@ -497,7 +499,51 @@ flowchart LR
 
 ---
 
-## ✅ Definições Confirmadas e Pendência Única
+## ✅ Definições Confirmadas e Pendências Registradas
 
 - **Repositório GitHub (CONFIRMADO):** `https://github.com/figueredo965/Controle-de-Campanhas-RPG.git` (branch `main`). Commit + push obrigatório ao final de cada uma das 10 sprints.
-- **Decisão pendente antes de iniciar a Sprint 1 — Banco de Dados:** definir entre **Manter MySQL remoto** (endurecido com TLS + cache offline local), **Migrar para SQLite *offline-first*** ou **Adapter híbrido (SQLite local + sync/backup MySQL)**.
+- **Decisão de Banco de Dados (CONFIRMADA TEMPORARIAMENTE):** **Opção 1 — Manter MySQL remoto** (endurecido com `timezone: 'Z'` e `DB_SSL` opcional + cache local offline SRD). Alternativa **Firebase** discutida como possível migração futura caso o MySQL remoto não seja reativado.
+- **Progresso Atual:**
+  - **Sprint 1:** commit `c41af9f` enviado para `origin/main` *(código concluído; validação real de MySQL e UI Electron pendentes)*.
+  - **Sprint 2:** commit `570331a` enviado para `origin/main` *(código concluído; validação real de MySQL e UI Electron pendentes)*.
+
+---
+
+## ⚠️ Verificação de Pendências e Itens Não Executados (Sprints 1 e 2)
+
+> *Registrado em 29/12/2026 após execução das Sprints 1 (`c41af9f`) e 2 (`570331a`).*
+
+### 1. Bloqueio Principal — MySQL Remoto Inacessível (`ETIMEDOUT`)
+O servidor MySQL configurado no `.env` retornou `ERR CODE: ETIMEDOUT FATAL: true` ao tentar abrir conexão TCP. Como `MainApplication.ts` encerra o app (`app.quit()`) quando o MySQL está indisponível, os itens abaixo **não puderam ser executados ou validados em ambiente real**:
+
+| Sprint | Item não executado / não validado | Motivo | Ação necessária ao reativar o MySQL |
+|---|---|---|---|
+| **S1** | `testDatabaseConnectivity()` em `runAllTests.ts` | `ETIMEDOUT` no servidor MySQL remoto | Rodar `npm test` (sem `SKIP_DB_TEST`) e confirmar 100% verde. |
+| **S1** | Criação real de `schema_migrations`, migração `001_campaigns_updated_at` e índice `002_sessions_unique_campaign_number` | Banco inacessível | Inicializar o app/`SchemaManager.initializeSchema()` e conferir se existem sessões duplicadas legadas que impeçam o índice `UNIQUE(campaign_id, session_number)`. |
+| **S1** | Queries alteradas em `CampaignRepository`, `PlayerRepository`, `SessionRepository` e `NotificationLogRepository` | Banco inacessível | Validar CRUD real, reset de `reminder_sent` ao reagendar sessão e `findByCampaignForPlayerUser()`. |
+| **S1** | Conferência de registros legados com `players.user_id IS NULL` ou vínculo apenas por e-mail | Banco inacessível | Como `OR user_id IS NULL` e o fallback por `LOWER(p.email)` foram removidos por segurança, verificar e vincular `user_id` nos registros antigos para que jogadores não percam acesso às mesas. |
+| **S1** | Teste real de TLS (`DB_SSL=true`) e `timezone: 'Z'` em `DatabaseConnection.ts` | Banco inacessível | Validar conexão real (ativar `DB_SSL=true` se o provedor suportar TLS). |
+| **S2** | Migração `003_system_schemas_and_campaign_system_id` (tabela `system_schemas` e coluna `campaigns.system_id`) | Testes rodados com `SKIP_DB_TEST=1` | Executar `SchemaManager.initializeSchema()` e confirmar tabela e coluna no MySQL. |
+| **S2** | CRUD real de `SystemSchemaRepository` e persistência de `campaigns.system_id` em `CampaignRepository` | Testes usaram fallback JSON local (`custom-systems-cache.json`) | Criar, editar, duplicar, vincular a campanha e excluir um sistema próprio gravando no MySQL real. |
+
+### 2. Testes Manuais / Visuais no Electron Não Executados (`npm start`)
+Como o aplicativo fecha no boot sem MySQL ativo, os fluxos de interface e integração nativa abaixo ainda precisam de *smoke test* manual:
+
+| Sprint | Fluxo pendente de teste manual | Detalhe |
+|---|---|---|
+| **S1** | Protocolo `vtt-asset://` + CSP (`img-src 'self' data: vtt-asset:;`) | Importar e renderizar mapa e token no `VttCanvasBoard` sem bloqueio de CSP no DevTools. |
+| **S1** | `QuickInfoPanel.ts` (notas do DM) | Rolar dados rápidos enquanto digita no `<textarea>` de notas do Mestre e confirmar que o foco não é perdido. |
+| **S1** | `ToolsView.ts` (`isCrit` / `isFumble`) | Testar visualmente Vantagem/Desvantagem confirmando destaque apenas quando o dado **escolhido** for 20 ou 1. |
+| **S1** | `AudioManager.ts` (Howler.js) | Testar buffering inicial (não exibir como `paused`) e troca rápida de BGM + `stopAll()` sem timers órfãos. |
+| **S1** | `ApiConfigService.ts` + `safeStorage` | Salvar/ler/resetar chave real usando criptografia nativa do Windows (DPAPI). |
+| **S1** | Consulta online real `dnd5eapi.co` (`races`, `classes`, `features`) | Teste automatizado usou mock de `fetch`; validar uma busca online real seguida de consulta offline pelo `srd-cache.json`. |
+| **S2** | Seletor `systemId` em `SettingsView.ts` | Criar/editar campanha escolhendo cada um dos 6 sistemas oficiais e verificar preenchimento do rótulo. |
+| **S2** | Construtor de Sistema Próprio (Visual e JSON) | Criar, duplicar, editar (nas duas abas) e excluir um sistema próprio na UI real. |
+| **S2** | Plugins `.json` (`userData/plugins/`) | Testar diálogo nativo **Importar .json**, botão **Recarregar** e **Abrir Pasta** (`shell.openPath`), além da exibição de erro para JSON inválido. |
+
+### 3. Itens Técnicos / Melhorias Residuais Observados (Não Bloqueantes)
+- **Sprint 1 — `players.callmebot_apikey` em repouso no MySQL:** a chave já é omitida/redigida dos DTOs para `PLAYER`/terceiros e mascarada em logs/erros, porém a coluna `callmebot_apikey` no MySQL ainda guarda texto em claro (avaliar criptografia em repouso ou migração para cofre local em sprint futura).
+- **Sprint 1 — Auto-cadastro livre como `DM`:** mantido como opção na tela de cadastro (`AuthView`) por enquanto; revisar se o app for publicado para uso multi-usuário externo (recomendado restringir criação de `DM` ou vincular a verificação de e-mail via Firebase Auth/servidor).
+- **Sprint 2 — Editor Visual de `savingThrows` e `formulas`:** em `SettingsView.ts`, o modo **Visual** edita atributos, recursos e perícias por linha; salvaguardas e fórmulas são preservadas e editáveis integralmente no modo **JSON Validado** (adicionar controles visuais dedicados se desejado).
+- **Sprint 2 — Limpeza de aviso de CRLF/LF:** alguns arquivos mostraram aviso Git `LF will be replaced by CRLF` (inofensivo no Windows, mas pode ser padronizado via `.gitattributes` se desejado).
+- **Observação:** Nenhuma das alterações de código das Sprints 1 ou 2 foi bloqueada por erro de compilação; `tsc --noEmit` (Main/Renderer) e `npm run build` estão 100% verdes.
