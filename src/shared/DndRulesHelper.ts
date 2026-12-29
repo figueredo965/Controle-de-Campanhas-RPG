@@ -1,4 +1,10 @@
-import { CurrencyConversionDTO } from './types';
+import {
+  AbilityKey,
+  CharacterSaveEntry,
+  CharacterSkillEntry,
+  CurrencyConversionDTO,
+  SkillProficiencyLevel
+} from './types';
 
 /**
  * Tabela oficial de XP mínimo por nível no D&D 5e (níveis 1 a 20).
@@ -25,6 +31,55 @@ const DND_5E_XP_THRESHOLDS: readonly number[] = [
   305000, // Nível 19
   355000  // Nível 20
 ];
+
+export interface AbilityCatalogEntry {
+  key: AbilityKey;
+  label: string;
+  shortLabel: string;
+}
+
+export interface SkillCatalogEntry {
+  id: string;
+  label: string;
+  ability: AbilityKey;
+}
+
+export const DND_5E_ABILITIES: readonly AbilityCatalogEntry[] = [
+  { key: 'strength', label: 'Força', shortLabel: 'FOR' },
+  { key: 'dexterity', label: 'Destreza', shortLabel: 'DES' },
+  { key: 'constitution', label: 'Constituição', shortLabel: 'CON' },
+  { key: 'intelligence', label: 'Inteligência', shortLabel: 'INT' },
+  { key: 'wisdom', label: 'Sabedoria', shortLabel: 'SAB' },
+  { key: 'charisma', label: 'Carisma', shortLabel: 'CAR' }
+];
+
+export const DND_5E_SKILLS: readonly SkillCatalogEntry[] = [
+  { id: 'acrobatics', label: 'Acrobacia', ability: 'dexterity' },
+  { id: 'animal-handling', label: 'Adestrar Animais', ability: 'wisdom' },
+  { id: 'arcana', label: 'Arcanismo', ability: 'intelligence' },
+  { id: 'athletics', label: 'Atletismo', ability: 'strength' },
+  { id: 'deception', label: 'Enganação', ability: 'charisma' },
+  { id: 'history', label: 'História', ability: 'intelligence' },
+  { id: 'insight', label: 'Intuição', ability: 'wisdom' },
+  { id: 'intimidation', label: 'Intimidação', ability: 'charisma' },
+  { id: 'investigation', label: 'Investigação', ability: 'intelligence' },
+  { id: 'medicine', label: 'Medicina', ability: 'wisdom' },
+  { id: 'nature', label: 'Natureza', ability: 'intelligence' },
+  { id: 'perception', label: 'Percepção', ability: 'wisdom' },
+  { id: 'performance', label: 'Atuação', ability: 'charisma' },
+  { id: 'persuasion', label: 'Persuasão', ability: 'charisma' },
+  { id: 'religion', label: 'Religião', ability: 'intelligence' },
+  { id: 'sleight-of-hand', label: 'Prestidigitação', ability: 'dexterity' },
+  { id: 'stealth', label: 'Furtividade', ability: 'dexterity' },
+  { id: 'survival', label: 'Sobrevivência', ability: 'wisdom' }
+];
+
+export interface DamageApplicationResult {
+  hpCurrent: number;
+  hpTemp: number;
+  absorbedByTemp: number;
+  appliedToHp: number;
+}
 
 export interface XpProgressInfo {
   currentFloorXp: number;
@@ -118,5 +173,105 @@ export class DndRulesHelper {
       totalCopper,
       totalGold
     };
+  }
+
+  public static createDefaultSavingThrows(): CharacterSaveEntry[] {
+    return DND_5E_ABILITIES.map((ability) => ({
+      ability: ability.key,
+      proficient: false,
+      bonus: 0
+    }));
+  }
+
+  public static createDefaultSkills(): CharacterSkillEntry[] {
+    return DND_5E_SKILLS.map((skill) => ({
+      id: skill.id,
+      label: skill.label,
+      ability: skill.ability,
+      proficiency: 'none',
+      bonus: 0
+    }));
+  }
+
+  public static getSavingThrowBonus(
+    abilityScore: number,
+    level: number,
+    proficient: boolean,
+    extraBonus = 0
+  ): number {
+    const mod = this.getAbilityModifier(abilityScore);
+    const prof = proficient ? this.getProficiencyBonus(level) : 0;
+    const safeExtra = Number.isFinite(extraBonus) ? Math.trunc(extraBonus) : 0;
+    return mod + prof + safeExtra;
+  }
+
+  public static getSkillBonus(
+    abilityScore: number,
+    level: number,
+    proficiency: SkillProficiencyLevel,
+    extraBonus = 0
+  ): number {
+    const mod = this.getAbilityModifier(abilityScore);
+    const profBase = this.getProficiencyBonus(level);
+    const prof =
+      proficiency === 'expertise'
+        ? profBase * 2
+        : proficiency === 'proficient'
+          ? profBase
+          : 0;
+    const safeExtra = Number.isFinite(extraBonus) ? Math.trunc(extraBonus) : 0;
+    return mod + prof + safeExtra;
+  }
+
+  public static getPassivePerception(
+    wisdomScore: number,
+    level: number,
+    perceptionProficiency: SkillProficiencyLevel,
+    extraBonus = 0
+  ): number {
+    return 10 + this.getSkillBonus(wisdomScore, level, perceptionProficiency, extraBonus);
+  }
+
+  public static getInitiativeBonus(dexterityScore: number, miscBonus = 0): number {
+    const safeMisc = Number.isFinite(miscBonus) ? Math.trunc(miscBonus) : 0;
+    return this.getAbilityModifier(dexterityScore) + safeMisc;
+  }
+
+  /**
+   * Aplica dano seguindo D&D 5e: PV temporário absorve dano antes do PV atual.
+   */
+  public static applyDamage(
+    hpCurrent: number,
+    hpTemp: number,
+    amount: number
+  ): DamageApplicationResult {
+    const safeCurrent = Math.max(0, Math.floor(hpCurrent));
+    const safeTemp = Math.max(0, Math.floor(hpTemp));
+    const safeAmount = Math.max(0, Math.floor(amount));
+
+    const absorbedByTemp = Math.min(safeTemp, safeAmount);
+    const remainingDamage = safeAmount - absorbedByTemp;
+    const nextTemp = safeTemp - absorbedByTemp;
+    const nextHp = Math.max(0, safeCurrent - remainingDamage);
+    const appliedToHp = safeCurrent - nextHp;
+
+    return {
+      hpCurrent: nextHp,
+      hpTemp: nextTemp,
+      absorbedByTemp,
+      appliedToHp
+    };
+  }
+
+  public static applyHealing(hpCurrent: number, hpMax: number, amount: number): number {
+    const safeCurrent = Math.max(0, Math.floor(hpCurrent));
+    const safeMax = Math.max(1, Math.floor(hpMax));
+    const safeAmount = Math.max(0, Math.floor(amount));
+    return Math.min(safeMax, safeCurrent + safeAmount);
+  }
+
+  public static formatSignedNumber(value: number): string {
+    const safe = Number.isFinite(value) ? Math.trunc(value) : 0;
+    return safe >= 0 ? `+${safe}` : `${safe}`;
   }
 }

@@ -1,15 +1,31 @@
-import { DndRulesHelper } from '../shared/DndRulesHelper';
+import { DndRulesHelper, DamageApplicationResult } from '../shared/DndRulesHelper';
 import {
+  AbilityKey,
   AudioChannel,
   AudioSourceType,
   CampaignAudioTrackDTO,
   CampaignDTO,
   CampaignStatus,
+  CharacterAttackEntry,
+  CharacterClassEntry,
+  CharacterCustomTabEntry,
   CharacterDTO,
+  CharacterDamageResistanceEntry,
+  CharacterGlobalDamageModEntry,
+  CharacterQuestEntry,
+  CharacterRelationshipEntry,
+  CharacterResourceEntry,
+  CharacterSaveEntry,
+  CharacterSkillEntry,
+  CharacterTitleEntry,
+  CharacterType,
+  CharacterVisibility,
   EntityType,
   InventoryItemDTO,
   MonsterNpcDTO,
   PlayerDTO,
+  RollMode,
+  RollVisibility,
   SessionDTO,
   SessionStatus,
   SystemAttributeDef,
@@ -391,6 +407,44 @@ export class CharacterModel extends CreatureStatsModel {
   private readonly _notes: string;
   private readonly _items?: readonly InventoryItemDTO[];
   private readonly _createdAt: string;
+  private readonly _characterType: CharacterType;
+  private readonly _raceSpecies: string;
+  private readonly _subrace: string;
+  private readonly _creatureType: string;
+  private readonly _classes: readonly CharacterClassEntry[];
+  private readonly _backgroundAscendant: string;
+  private readonly _alignment: string;
+  private readonly _inspiration: boolean;
+  private readonly _hpTemp: number;
+  private readonly _hitDiceTotal: number;
+  private readonly _hitDiceCurrent: number;
+  private readonly _hitDieType: string;
+  private readonly _deathSavesSuccess: number;
+  private readonly _deathSavesFail: number;
+  private readonly _damageResistances: readonly CharacterDamageResistanceEntry[];
+  private readonly _initiativeBonus: number;
+  private readonly _speed: string;
+  private readonly _passivePerceptionOverride: number | null;
+  private readonly _rollVisibility: RollVisibility;
+  private readonly _rollMode: RollMode;
+  private readonly _attributes: Record<string, number>;
+  private readonly _savingThrows: readonly CharacterSaveEntry[];
+  private readonly _skills: readonly CharacterSkillEntry[];
+  private readonly _proficienciesLanguages: readonly string[];
+  private readonly _attacksSpells: readonly CharacterAttackEntry[];
+  private readonly _globalDamageModifiers: readonly CharacterGlobalDamageModEntry[];
+  private readonly _featuresResources: readonly CharacterResourceEntry[];
+  private readonly _personalityTraits: string;
+  private readonly _ideals: string;
+  private readonly _bonds: string;
+  private readonly _flaws: string;
+  private readonly _questsTasks: readonly CharacterQuestEntry[];
+  private readonly _customTabs: readonly CharacterCustomTabEntry[];
+  private readonly _lore: string;
+  private readonly _titles: readonly CharacterTitleEntry[];
+  private readonly _gallery: readonly string[];
+  private readonly _relationships: readonly CharacterRelationshipEntry[];
+  private readonly _visibility: CharacterVisibility;
 
   public constructor(data: CharacterDTO) {
     super({
@@ -418,6 +472,59 @@ export class CharacterModel extends CreatureStatsModel {
     this._notes = data.notes;
     this._items = data.items ? data.items.map((item) => ({ ...item })) : undefined;
     this._createdAt = data.createdAt;
+    this._characterType = data.characterType ?? 'pc';
+    this._raceSpecies = data.raceSpecies ?? data.race;
+    this._subrace = data.subrace ?? '';
+    this._creatureType = data.creatureType ?? 'Humanoide';
+    this._classes =
+      data.classes && data.classes.length > 0
+        ? data.classes.map((c) => ({ ...c }))
+        : [{ name: data.characterClass, level: data.level }];
+    this._backgroundAscendant = data.backgroundAscendant ?? '';
+    this._alignment = data.alignment ?? '';
+    this._inspiration = Boolean(data.inspiration);
+    this._hpTemp = Math.max(0, Math.floor(data.hpTemp ?? 0));
+    this._hitDiceTotal = Math.max(1, Math.floor(data.hitDiceTotal ?? data.level));
+    this._hitDiceCurrent = Math.max(
+      0,
+      Math.min(this._hitDiceTotal, Math.floor(data.hitDiceCurrent ?? this._hitDiceTotal))
+    );
+    this._hitDieType = data.hitDieType || 'd8';
+    this._deathSavesSuccess = Math.max(0, Math.min(3, Math.floor(data.deathSavesSuccess ?? 0)));
+    this._deathSavesFail = Math.max(0, Math.min(3, Math.floor(data.deathSavesFail ?? 0)));
+    this._damageResistances = (data.damageResistances ?? []).map((r) => ({ ...r }));
+    this._initiativeBonus = Math.trunc(data.initiativeBonus ?? 0);
+    this._speed = data.speed || '9 m (30 ft)';
+    this._passivePerceptionOverride =
+      typeof data.passivePerception === 'number' && Number.isFinite(data.passivePerception)
+        ? Math.trunc(data.passivePerception)
+        : null;
+    this._rollVisibility = data.rollVisibility ?? 'public';
+    this._rollMode = data.rollMode ?? 'normal';
+    this._attributes = { ...(data.attributes ?? {}) };
+    this._savingThrows =
+      data.savingThrows && data.savingThrows.length > 0
+        ? data.savingThrows.map((s) => ({ ...s }))
+        : DndRulesHelper.createDefaultSavingThrows();
+    this._skills =
+      data.skills && data.skills.length > 0
+        ? data.skills.map((s) => ({ ...s }))
+        : DndRulesHelper.createDefaultSkills();
+    this._proficienciesLanguages = [...(data.proficienciesLanguages ?? [])];
+    this._attacksSpells = (data.attacksSpells ?? []).map((a) => ({ ...a }));
+    this._globalDamageModifiers = (data.globalDamageModifiers ?? []).map((m) => ({ ...m }));
+    this._featuresResources = (data.featuresResources ?? []).map((r) => ({ ...r }));
+    this._personalityTraits = data.personalityTraits ?? '';
+    this._ideals = data.ideals ?? '';
+    this._bonds = data.bonds ?? '';
+    this._flaws = data.flaws ?? '';
+    this._questsTasks = (data.questsTasks ?? []).map((q) => ({ ...q }));
+    this._customTabs = (data.customTabs ?? []).map((t) => ({ ...t }));
+    this._lore = data.lore ?? '';
+    this._titles = (data.titles ?? []).map((t) => ({ ...t }));
+    this._gallery = [...(data.gallery ?? [])];
+    this._relationships = (data.relationships ?? []).map((r) => ({ ...r }));
+    this._visibility = data.visibility ?? 'shared_players';
   }
 
   public get id(): number {
@@ -492,6 +599,58 @@ export class CharacterModel extends CreatureStatsModel {
     return DndRulesHelper.getLevelFromXp(this._xp);
   }
 
+  public get hpTemp(): number {
+    return this._hpTemp;
+  }
+
+  public getInitiativeBonus(): number {
+    return DndRulesHelper.getInitiativeBonus(this.dexterity, this._initiativeBonus);
+  }
+
+  public getSavingThrowBonus(ability: AbilityKey): number {
+    const entry = this._savingThrows.find((s) => s.ability === ability);
+    return DndRulesHelper.getSavingThrowBonus(
+      this.getAbilityScore(ability),
+      this._level,
+      Boolean(entry?.proficient),
+      entry?.bonus ?? 0
+    );
+  }
+
+  public getSkillBonus(skillId: string): number {
+    const entry = this._skills.find((s) => s.id === skillId);
+    if (!entry) {
+      return 0;
+    }
+    return DndRulesHelper.getSkillBonus(
+      this.getAbilityScore(entry.ability),
+      this._level,
+      entry.proficiency,
+      entry.bonus ?? 0
+    );
+  }
+
+  public getPassivePerception(): number {
+    if (this._passivePerceptionOverride !== null) {
+      return this._passivePerceptionOverride;
+    }
+    const perception = this._skills.find((s) => s.id === 'perception');
+    return DndRulesHelper.getPassivePerception(
+      this.wisdom,
+      this._level,
+      perception?.proficiency ?? 'none',
+      perception?.bonus ?? 0
+    );
+  }
+
+  public applyDamage(amount: number): DamageApplicationResult {
+    return DndRulesHelper.applyDamage(this._hpCurrent, this._hpTemp, amount);
+  }
+
+  public applyHealing(amount: number): number {
+    return DndRulesHelper.applyHealing(this._hpCurrent, this._hpMax, amount);
+  }
+
   public getTotalInventoryWeight(): number {
     if (!this._items || this._items.length === 0) {
       return 0;
@@ -526,7 +685,45 @@ export class CharacterModel extends CreatureStatsModel {
       charisma: this.charisma,
       xp: this._xp,
       notes: this._notes,
-      createdAt: this._createdAt
+      createdAt: this._createdAt,
+      characterType: this._characterType,
+      raceSpecies: this._raceSpecies,
+      subrace: this._subrace,
+      creatureType: this._creatureType,
+      classes: this._classes.map((c) => ({ ...c })),
+      backgroundAscendant: this._backgroundAscendant,
+      alignment: this._alignment,
+      inspiration: this._inspiration,
+      hpTemp: this._hpTemp,
+      hitDiceTotal: this._hitDiceTotal,
+      hitDiceCurrent: this._hitDiceCurrent,
+      hitDieType: this._hitDieType,
+      deathSavesSuccess: this._deathSavesSuccess,
+      deathSavesFail: this._deathSavesFail,
+      damageResistances: this._damageResistances.map((r) => ({ ...r })),
+      initiativeBonus: this._initiativeBonus,
+      speed: this._speed,
+      passivePerception: this.getPassivePerception(),
+      rollVisibility: this._rollVisibility,
+      rollMode: this._rollMode,
+      attributes: { ...this._attributes },
+      savingThrows: this._savingThrows.map((s) => ({ ...s })),
+      skills: this._skills.map((s) => ({ ...s })),
+      proficienciesLanguages: [...this._proficienciesLanguages],
+      attacksSpells: this._attacksSpells.map((a) => ({ ...a })),
+      globalDamageModifiers: this._globalDamageModifiers.map((m) => ({ ...m })),
+      featuresResources: this._featuresResources.map((r) => ({ ...r })),
+      personalityTraits: this._personalityTraits,
+      ideals: this._ideals,
+      bonds: this._bonds,
+      flaws: this._flaws,
+      questsTasks: this._questsTasks.map((q) => ({ ...q })),
+      customTabs: this._customTabs.map((t) => ({ ...t })),
+      lore: this._lore,
+      titles: this._titles.map((t) => ({ ...t })),
+      gallery: [...this._gallery],
+      relationships: this._relationships.map((r) => ({ ...r })),
+      visibility: this._visibility
     };
 
     if (this._playerName !== undefined) {

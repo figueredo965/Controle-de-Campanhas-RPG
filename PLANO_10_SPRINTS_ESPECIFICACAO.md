@@ -238,6 +238,7 @@ flowchart LR
   git commit -m "feat(character): expande modelo Character e implementa folha classica 3 colunas (Sprint 3)"
   git push origin main
   ```
+- **Status atual:** `[PARCIALMENTE VALIDADO — SPRINT 3]` — Código entregue, `tsc --noEmit` (Main/Renderer) e `npm run build` aprovados, **11/11 suítes** do `npm test` aprovadas com `SKIP_DB_TEST=1`. Migração `004_character_extended_sheet` e *smoke test* visual no Electron pendentes até reativação do MySQL remoto.
 
 ---
 
@@ -525,6 +526,7 @@ O servidor MySQL configurado no `.env` retornou `ERR CODE: ETIMEDOUT FATAL: true
 | **S1** | Teste real de TLS (`DB_SSL=true`) e `timezone: 'Z'` em `DatabaseConnection.ts` | Banco inacessível | Validar conexão real (ativar `DB_SSL=true` se o provedor suportar TLS). |
 | **S2** | Migração `003_system_schemas_and_campaign_system_id` (tabela `system_schemas` e coluna `campaigns.system_id`) | Testes rodados com `SKIP_DB_TEST=1` | Executar `SchemaManager.initializeSchema()` e confirmar tabela e coluna no MySQL. |
 | **S2** | CRUD real de `SystemSchemaRepository` e persistência de `campaigns.system_id` em `CampaignRepository` | Testes usaram fallback JSON local (`custom-systems-cache.json`) | Criar, editar, duplicar, vincular a campanha e excluir um sistema próprio gravando no MySQL real. |
+| **S3** | Migração `004_character_extended_sheet` (38 colunas novas em `characters`) e CRUD real em `CharacterRepository` | MySQL remoto ainda não reativado (`SKIP_DB_TEST=1`) | Executar `SchemaManager.initializeSchema()`, validar leitura/escrita de salvaguardas, perícias, PV Temp, testes contra a morte e visibilidade `private_gm` no MySQL real. |
 
 ### 2. Testes Manuais / Visuais no Electron Não Executados (`npm start`)
 Como o aplicativo fecha no boot sem MySQL ativo, os fluxos de interface e integração nativa abaixo ainda precisam de *smoke test* manual:
@@ -540,6 +542,7 @@ Como o aplicativo fecha no boot sem MySQL ativo, os fluxos de interface e integr
 | **S2** | Seletor `systemId` em `SettingsView.ts` | Criar/editar campanha escolhendo cada um dos 6 sistemas oficiais e verificar preenchimento do rótulo. |
 | **S2** | Construtor de Sistema Próprio (Visual e JSON) | Criar, duplicar, editar (nas duas abas) e excluir um sistema próprio na UI real. |
 | **S2** | Plugins `.json` (`userData/plugins/`) | Testar diálogo nativo **Importar .json**, botão **Recarregar** e **Abrir Pasta** (`shell.openPath`), além da exibição de erro para JSON inválido. |
+| **S3** | Folha visual 3 colunas (`CharacterView.ts`) | Validar responsividade sem scroll horizontal em `1280×800`/`1360×860+`, cliques em atributos/salvaguardas/perícias/iniciativa com `PÚBLICO \| MESTRE` e `VANTAGEM \| NORMAL \| DESVANTAGEM`, absorção de PV Temp e Testes contra a Morte. |
 
 ### 3. Itens Técnicos / Melhorias Residuais Observados (Não Bloqueantes)
 - **Sprint 1 — `players.callmebot_apikey` em repouso no MySQL:** a chave já é omitida/redigida dos DTOs para `PLAYER`/terceiros e mascarada em logs/erros, porém a coluna `callmebot_apikey` no MySQL ainda guarda texto em claro (avaliar criptografia em repouso ou migração para cofre local em sprint futura).

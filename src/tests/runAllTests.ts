@@ -1291,15 +1291,198 @@ async function testDatabaseConnectivity(): Promise<void> {
     const campaignColNames = campaignCols.map((c) => String(c.Field));
     assert(campaignColNames.includes('updated_at'), 'Coluna updated_at ausente em campaigns.');
 
-    console.log('[TEST OK] Conexão MySQL remoto, 13 tabelas (incl. schema_migrations), campaigns.updated_at e schema VTT');
+    const characterCols = await db.query<RowDataPacket>('SHOW COLUMNS FROM characters');
+    const characterColNames = characterCols.map((c) => String(c.Field));
+    for (const expectedCol of [
+      'character_type',
+      'hp_temp',
+      'hit_dice_total',
+      'death_saves_success',
+      'saving_throws_json',
+      'skills_json',
+      'roll_visibility',
+      'roll_mode',
+      'visibility'
+    ]) {
+      assert(characterColNames.includes(expectedCol), `Coluna ausente em characters: ${expectedCol}`);
+    }
+
+    console.log('[TEST OK] Conexão MySQL remoto, tabelas (incl. schema_migrations), campaigns.updated_at, VTT e characters estendidos');
   } finally {
     await db.close();
   }
 }
 
+function testCharacterEngineExtended(): void {
+  // Regras D&D 5e estendidas (salvaguardas, perícias, percepção passiva, iniciativa e PV Temp)
+  const defaultSaves = DndRulesHelper.createDefaultSavingThrows();
+  const defaultSkills = DndRulesHelper.createDefaultSkills();
+  assert.strictEqual(defaultSaves.length, 6);
+  assert.strictEqual(defaultSkills.length, 18);
+
+  // Nível 5 => prof +3
+  assert.strictEqual(DndRulesHelper.getSavingThrowBonus(16, 5, true, 0), 6); // +3 FOR +3 prof
+  assert.strictEqual(DndRulesHelper.getSavingThrowBonus(8, 5, false, 1), 0); // -1 + 1 extra
+  assert.strictEqual(DndRulesHelper.getSkillBonus(14, 5, 'none', 0), 2);
+  assert.strictEqual(DndRulesHelper.getSkillBonus(14, 5, 'proficient', 0), 5);
+  assert.strictEqual(DndRulesHelper.getSkillBonus(14, 5, 'expertise', 0), 8);
+  assert.strictEqual(DndRulesHelper.getPassivePerception(14, 5, 'proficient', 0), 15);
+  assert.strictEqual(DndRulesHelper.getInitiativeBonus(16, 2), 5);
+
+  // PV Temp absorve dano antes de PV atual
+  const dmg1 = DndRulesHelper.applyDamage(20, 7, 5);
+  assert.deepStrictEqual(dmg1, { hpCurrent: 20, hpTemp: 2, absorbedByTemp: 5, appliedToHp: 0 });
+  const dmg2 = DndRulesHelper.applyDamage(20, 7, 12);
+  assert.deepStrictEqual(dmg2, { hpCurrent: 15, hpTemp: 0, absorbedByTemp: 7, appliedToHp: 5 });
+  const dmg3 = DndRulesHelper.applyDamage(5, 0, 99);
+  assert.deepStrictEqual(dmg3, { hpCurrent: 0, hpTemp: 0, absorbedByTemp: 0, appliedToHp: 5 });
+  assert.strictEqual(DndRulesHelper.applyHealing(15, 20, 12), 20);
+
+  // CharacterModel estendido
+  const model = new CharacterModel({
+    id: 42,
+    campaignId: 1,
+    playerId: 1,
+    name: 'Lyra',
+    race: 'Elfo',
+    characterClass: 'Ladino',
+    level: 5,
+    hpCurrent: 28,
+    hpMax: 33,
+    hpTemp: 6,
+    armorClass: 16,
+    strength: 10,
+    dexterity: 18,
+    constitution: 12,
+    intelligence: 14,
+    wisdom: 14,
+    charisma: 12,
+    xp: 6500,
+    notes: 'Batedora',
+    savingThrows: [
+      { ability: 'dexterity', proficient: true, bonus: 0 },
+      { ability: 'intelligence', proficient: true, bonus: 0 }
+    ],
+    skills: [
+      { id: 'perception', label: 'Percepção', ability: 'wisdom', proficiency: 'expertise', bonus: 0 },
+      { id: 'stealth', label: 'Furtividade', ability: 'dexterity', proficiency: 'expertise', bonus: 0 }
+    ],
+    initiativeBonus: 1,
+    rollVisibility: 'gm',
+    rollMode: 'advantage',
+    deathSavesSuccess: 1,
+    deathSavesFail: 0,
+    visibility: 'private_gm',
+    createdAt: new Date().toISOString()
+  });
+
+  assert.strictEqual(model.getSavingThrowBonus('dexterity'), 7); // +4 +3
+  assert.strictEqual(model.getSkillBonus('stealth'), 10); // +4 +6
+  assert.strictEqual(model.getPassivePerception(), 18); // 10 +2 +6
+  assert.strictEqual(model.getInitiativeBonus(), 5); // +4 +1
+  assert.strictEqual(model.applyDamage(10).hpCurrent, 24);
+  assert.strictEqual(model.applyDamage(10).hpTemp, 0);
+  const dto = model.toDTO();
+  assert.strictEqual(dto.passivePerception, 18);
+  assert.strictEqual(dto.rollVisibility, 'gm');
+  assert.strictEqual(dto.rollMode, 'advantage');
+  assert.strictEqual(dto.visibility, 'private_gm');
+
+  // Validação dos campos estendidos
+  const validator = new ValidationService();
+  const validExtended = validator.validateCharacterInput({
+    campaignId: 1,
+    playerId: 1,
+    name: 'Lyra',
+    race: 'Elfo',
+    characterClass: 'Ladino',
+    level: 5,
+    hpCurrent: 28,
+    hpMax: 33,
+    armorClass: 16,
+    strength: 10,
+    dexterity: 18,
+    constitution: 12,
+    intelligence: 14,
+    wisdom: 14,
+    charisma: 12,
+    xp: 6500,
+    notes: '',
+    characterType: 'pc',
+    subrace: 'Alto Elfo',
+    hpTemp: 6,
+    hitDieType: 'd8',
+    hitDiceTotal: 5,
+    hitDiceCurrent: 4,
+    deathSavesSuccess: 2,
+    deathSavesFail: 1,
+    rollVisibility: 'gm',
+    rollMode: 'disadvantage',
+    visibility: 'shared_players',
+    proficienciesLanguages: ['Comum', 'Élfico', 'Ferramentas de Ladrão'],
+    damageResistances: [{ id: 'r1', damageType: 'Fogo', kind: 'resistance', active: true }]
+  });
+  assert.strictEqual(validExtended.hitDieType, 'd8');
+  assert.strictEqual(validExtended.rollMode, 'disadvantage');
+  assert.strictEqual(validExtended.deathSavesSuccess, 2);
+
+  // Rejeita death saves > 3, hitDieType inválido e rollMode inválido
+  assert.throws(
+    () =>
+      validator.validateCharacterInput({
+        campaignId: 1,
+        playerId: 1,
+        name: 'Bad',
+        race: 'Humano',
+        characterClass: 'Guerreiro',
+        level: 1,
+        hpCurrent: 10,
+        hpMax: 10,
+        armorClass: 10,
+        strength: 10,
+        dexterity: 10,
+        constitution: 10,
+        intelligence: 10,
+        wisdom: 10,
+        charisma: 10,
+        xp: 0,
+        notes: '',
+        deathSavesFail: 4
+      }),
+    ValidationError
+  );
+  assert.throws(
+    () =>
+      validator.validateCharacterInput({
+        campaignId: 1,
+        playerId: 1,
+        name: 'Bad',
+        race: 'Humano',
+        characterClass: 'Guerreiro',
+        level: 1,
+        hpCurrent: 10,
+        hpMax: 10,
+        armorClass: 10,
+        strength: 10,
+        dexterity: 10,
+        constitution: 10,
+        intelligence: 10,
+        wisdom: 10,
+        charisma: 10,
+        xp: 0,
+        notes: '',
+        hitDieType: 'd7'
+      }),
+    ValidationError
+  );
+
+  console.log('[TEST OK] Character Engine estendido (regras 3 colunas, PV Temp, morte, validação e DTO)');
+}
+
 async function runAll(): Promise<void> {
-  console.log('=== Executando Suíte Completa de Testes (Sprint 2 — Multi-Sistema & Plugins) ===');
+  console.log('=== Executando Suíte Completa de Testes (Sprint 3 — Folha 3 Colunas) ===');
   testDnd5eRules();
+  testCharacterEngineExtended();
   testDomainModels();
   testValidationSecurity();
   await testAuthAndWhatsAppSecurity();

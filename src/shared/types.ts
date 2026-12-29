@@ -117,7 +117,151 @@ export interface InventoryItemInput {
   description: string;
 }
 
-export interface CharacterDTO {
+export type CharacterType = 'pc' | 'npc';
+export type RollVisibility = 'public' | 'gm';
+export type RollMode = 'advantage' | 'normal' | 'disadvantage';
+export type CharacterVisibility = 'private_gm' | 'shared_players';
+export type AbilityKey =
+  | 'strength'
+  | 'dexterity'
+  | 'constitution'
+  | 'intelligence'
+  | 'wisdom'
+  | 'charisma';
+export type SkillProficiencyLevel = 'none' | 'proficient' | 'expertise';
+
+export interface CharacterClassEntry {
+  name: string;
+  subclass?: string;
+  level: number;
+  hitDie?: string;
+}
+
+export interface CharacterSaveEntry {
+  ability: AbilityKey;
+  proficient: boolean;
+  bonus?: number;
+}
+
+export interface CharacterSkillEntry {
+  id: string;
+  label: string;
+  ability: AbilityKey;
+  proficiency: SkillProficiencyLevel;
+  bonus?: number;
+}
+
+export interface CharacterAttackEntry {
+  id: string;
+  name: string;
+  ability: AbilityKey;
+  proficient: boolean;
+  range?: string;
+  magicBonus?: number;
+  critRange?: number;
+  damageDice: string;
+  damageType: string;
+  critDamage?: string;
+  saveAbility?: AbilityKey | '';
+  saveDc?: number | null;
+  saveEffect?: string;
+  weaponMastery?: string;
+  description?: string;
+}
+
+export interface CharacterGlobalDamageModEntry {
+  id: string;
+  name: string;
+  formula: string;
+  damageType?: string;
+  active: boolean;
+}
+
+export interface CharacterResourceEntry {
+  id: string;
+  name: string;
+  current: number;
+  max: number;
+  recharge: 'short_rest' | 'long_rest' | 'session' | 'manual';
+  notes?: string;
+}
+
+export interface CharacterDamageResistanceEntry {
+  id: string;
+  damageType: string;
+  kind: 'resistance' | 'immunity' | 'vulnerability' | 'reduction';
+  value?: number;
+  active: boolean;
+}
+
+export interface CharacterQuestEntry {
+  id: string;
+  title: string;
+  status: 'active' | 'done' | 'failed';
+  notes?: string;
+}
+
+export interface CharacterTitleEntry {
+  id: string;
+  title: string;
+  source?: string;
+}
+
+export interface CharacterRelationshipEntry {
+  id: string;
+  targetName: string;
+  relation: string;
+  notes?: string;
+}
+
+export interface CharacterCustomTabEntry {
+  id: string;
+  title: string;
+  content: string;
+}
+
+export interface CharacterExtendedFields {
+  characterType?: CharacterType;
+  raceSpecies?: string;
+  subrace?: string;
+  creatureType?: string;
+  classes?: CharacterClassEntry[];
+  backgroundAscendant?: string;
+  alignment?: string;
+  inspiration?: boolean;
+  hpTemp?: number;
+  hitDiceTotal?: number;
+  hitDiceCurrent?: number;
+  hitDieType?: string;
+  deathSavesSuccess?: number;
+  deathSavesFail?: number;
+  damageResistances?: CharacterDamageResistanceEntry[];
+  initiativeBonus?: number;
+  speed?: string;
+  passivePerception?: number;
+  rollVisibility?: RollVisibility;
+  rollMode?: RollMode;
+  attributes?: Record<string, number>;
+  savingThrows?: CharacterSaveEntry[];
+  skills?: CharacterSkillEntry[];
+  proficienciesLanguages?: string[];
+  attacksSpells?: CharacterAttackEntry[];
+  globalDamageModifiers?: CharacterGlobalDamageModEntry[];
+  featuresResources?: CharacterResourceEntry[];
+  personalityTraits?: string;
+  ideals?: string;
+  bonds?: string;
+  flaws?: string;
+  questsTasks?: CharacterQuestEntry[];
+  customTabs?: CharacterCustomTabEntry[];
+  lore?: string;
+  titles?: CharacterTitleEntry[];
+  gallery?: string[];
+  relationships?: CharacterRelationshipEntry[];
+  visibility?: CharacterVisibility;
+}
+
+export interface CharacterDTO extends CharacterExtendedFields {
   id: number;
   campaignId: number;
   playerId: number;
@@ -142,7 +286,7 @@ export interface CharacterDTO {
   createdAt: string;
 }
 
-export interface CharacterInput {
+export interface CharacterInput extends CharacterExtendedFields {
   campaignId: number;
   playerId: number;
   name: string;

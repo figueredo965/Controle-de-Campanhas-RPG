@@ -272,7 +272,26 @@ export class IpcController {
       const user = this.requireUser();
       const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
       await this.requireCampaignReadAccess(safeCampaignId, user);
-      return this.deps.characterRepository.findByCampaign(safeCampaignId);
+      const list = await this.deps.characterRepository.findByCampaign(safeCampaignId);
+      if (user.role === 'DM') {
+        return list;
+      }
+      const allowed: CharacterDTO[] = [];
+      for (const ch of list) {
+        if (ch.visibility !== 'private_gm') {
+          allowed.push(ch);
+          continue;
+        }
+        const ownsPlayer = await this.deps.playerRepository.isOwnedByUser(
+          ch.playerId,
+          user.id,
+          user.email
+        );
+        if (ownsPlayer) {
+          allowed.push(ch);
+        }
+      }
+      return allowed;
     });
 
     this.handle(IPC_CHANNELS.CHARACTER_GET, async (_event, id: number) => {
@@ -1491,6 +1510,16 @@ export class IpcController {
       throw new Error('Personagem não encontrado.');
     }
     await this.requireCampaignReadAccess(character.campaignId, user);
+    if (user.role !== 'DM' && character.visibility === 'private_gm') {
+      const ownsPlayer = await this.deps.playerRepository.isOwnedByUser(
+        character.playerId,
+        user.id,
+        user.email
+      );
+      if (!ownsPlayer) {
+        throw new AuthError('Esta ficha está marcada como privada do Mestre.');
+      }
+    }
     return character;
   }
 

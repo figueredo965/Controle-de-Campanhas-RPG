@@ -1,4 +1,5 @@
 import {
+  AbilityKey,
   ApiIntegrationsUpdateInput,
   ApiResetScope,
   AudioChannel,
@@ -6,7 +7,12 @@ import {
   CampaignAudioTrackInput,
   CampaignInput,
   CampaignStatus,
+  CharacterClassEntry,
   CharacterInput,
+  CharacterSaveEntry,
+  CharacterSkillEntry,
+  CharacterType,
+  CharacterVisibility,
   EntityType,
   InventoryItemInput,
   LoginInput,
@@ -14,8 +20,11 @@ import {
   PlayerInput,
   PluginManifestType,
   RegisterInput,
+  RollMode,
+  RollVisibility,
   SessionInput,
   SessionStatus,
+  SkillProficiencyLevel,
   SystemAttributeDef,
   SystemFormulaDef,
   SystemResourceDef,
@@ -81,6 +90,23 @@ const VALID_PLUGIN_TYPES: readonly PluginManifestType[] = [
   'random_table'
 ];
 const VALID_RESOURCE_RECHARGES = ['short_rest', 'long_rest', 'session', 'manual'] as const;
+const VALID_CHARACTER_TYPES: readonly CharacterType[] = ['pc', 'npc'];
+const VALID_ROLL_VISIBILITIES: readonly RollVisibility[] = ['public', 'gm'];
+const VALID_ROLL_MODES: readonly RollMode[] = ['advantage', 'normal', 'disadvantage'];
+const VALID_CHARACTER_VISIBILITIES: readonly CharacterVisibility[] = [
+  'private_gm',
+  'shared_players'
+];
+const VALID_ABILITY_KEYS: readonly AbilityKey[] = [
+  'strength',
+  'dexterity',
+  'constitution',
+  'intelligence',
+  'wisdom',
+  'charisma'
+];
+const VALID_SKILL_PROFS: readonly SkillProficiencyLevel[] = ['none', 'proficient', 'expertise'];
+const VALID_HIT_DICE = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20'] as const;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -337,8 +363,11 @@ export class ValidationService {
     this.assertObject(input, 'Dados do personagem');
 
     const abilities = this.validateAbilityScores(input);
+    const level = this.validateIntRange(input.level, 1, 20, 'Nível');
+    const race = this.sanitizeText(input.race, 80, 'Raça', false);
+    const characterClass = this.sanitizeText(input.characterClass, 80, 'Classe', false);
 
-    return {
+    const result: CharacterInput = {
       campaignId: this.validateIntRange(
         input.campaignId,
         1,
@@ -347,9 +376,9 @@ export class ValidationService {
       ),
       playerId: this.validateIntRange(input.playerId, 1, Number.MAX_SAFE_INTEGER, 'ID do jogador'),
       name: this.sanitizeText(input.name, 120, 'Nome do personagem', false),
-      race: this.sanitizeText(input.race, 80, 'Raça', false),
-      characterClass: this.sanitizeText(input.characterClass, 80, 'Classe', false),
-      level: this.validateIntRange(input.level, 1, 20, 'Nível'),
+      race,
+      characterClass,
+      level,
       hpCurrent: this.validateIntRange(input.hpCurrent, 0, 99999, 'PV Atual'),
       hpMax: this.validateIntRange(input.hpMax, 1, 99999, 'PV Máximo'),
       armorClass: this.validateIntRange(input.armorClass, 1, 99, 'Classe de Armadura (CA)'),
@@ -357,6 +386,269 @@ export class ValidationService {
       xp: this.validateIntRange(input.xp, 0, 10000000, 'XP'),
       notes: this.sanitizeText(input.notes, 3000, 'Observações do personagem', true)
     };
+
+    if (input.characterType !== undefined) {
+      result.characterType = this.validateEnum(
+        input.characterType,
+        VALID_CHARACTER_TYPES,
+        'Tipo de personagem'
+      );
+    }
+    if (input.raceSpecies !== undefined) {
+      result.raceSpecies = this.sanitizeText(input.raceSpecies, 100, 'Raça/Espécie', true) || race;
+    }
+    if (input.subrace !== undefined) {
+      result.subrace = this.sanitizeText(input.subrace, 100, 'Sub-raça', true);
+    }
+    if (input.creatureType !== undefined) {
+      result.creatureType =
+        this.sanitizeText(input.creatureType, 80, 'Tipo de criatura', true) || 'Humanoide';
+    }
+    if (input.backgroundAscendant !== undefined) {
+      result.backgroundAscendant = this.sanitizeText(
+        input.backgroundAscendant,
+        120,
+        'Antecedente/Ascendente',
+        true
+      );
+    }
+    if (input.alignment !== undefined) {
+      result.alignment = this.sanitizeText(input.alignment, 80, 'Alinhamento', true);
+    }
+    if (input.inspiration !== undefined) {
+      result.inspiration = this.validateBoolean(input.inspiration, 'Inspiração');
+    }
+    if (input.hpTemp !== undefined) {
+      result.hpTemp = this.validateIntRange(input.hpTemp, 0, 9999, 'PV Temporário');
+    }
+    if (input.hitDiceTotal !== undefined) {
+      result.hitDiceTotal = this.validateIntRange(input.hitDiceTotal, 1, 40, 'Total de Dados de Vida');
+    }
+    if (input.hitDiceCurrent !== undefined) {
+      result.hitDiceCurrent = this.validateIntRange(input.hitDiceCurrent, 0, 40, 'Dados de Vida Atuais');
+    }
+    if (input.hitDieType !== undefined) {
+      const die = this.sanitizeText(input.hitDieType, 10, 'Tipo de Dado de Vida', false).toLowerCase();
+      if (!(VALID_HIT_DICE as readonly string[]).includes(die)) {
+        throw new ValidationError('Tipo de Dado de Vida inválido. Use d4, d6, d8, d10, d12 ou d20.');
+      }
+      result.hitDieType = die;
+    }
+    if (input.deathSavesSuccess !== undefined) {
+      result.deathSavesSuccess = this.validateIntRange(
+        input.deathSavesSuccess,
+        0,
+        3,
+        'Sucessos em Testes contra a Morte'
+      );
+    }
+    if (input.deathSavesFail !== undefined) {
+      result.deathSavesFail = this.validateIntRange(
+        input.deathSavesFail,
+        0,
+        3,
+        'Falhas em Testes contra a Morte'
+      );
+    }
+    if (input.initiativeBonus !== undefined) {
+      result.initiativeBonus = this.validateIntRange(
+        input.initiativeBonus,
+        -20,
+        30,
+        'Bônus de Iniciativa'
+      );
+    }
+    if (input.speed !== undefined) {
+      result.speed = this.sanitizeText(input.speed, 60, 'Deslocamento', true) || '9 m (30 ft)';
+    }
+    if (input.passivePerception !== undefined) {
+      result.passivePerception = this.validateIntRange(
+        input.passivePerception,
+        0,
+        99,
+        'Percepção Passiva'
+      );
+    }
+    if (input.rollVisibility !== undefined) {
+      result.rollVisibility = this.validateEnum(
+        input.rollVisibility,
+        VALID_ROLL_VISIBILITIES,
+        'Visibilidade da rolagem'
+      );
+    }
+    if (input.rollMode !== undefined) {
+      result.rollMode = this.validateEnum(input.rollMode, VALID_ROLL_MODES, 'Modo de rolagem');
+    }
+    if (input.visibility !== undefined) {
+      result.visibility = this.validateEnum(
+        input.visibility,
+        VALID_CHARACTER_VISIBILITIES,
+        'Visibilidade da ficha'
+      );
+    }
+    if (input.classes !== undefined) {
+      if (!Array.isArray(input.classes) || input.classes.length > 10) {
+        throw new ValidationError('Lista de classes/multiclasse inválida (máximo 10).');
+      }
+      result.classes = input.classes.map((entry): CharacterClassEntry => {
+        this.assertObject(entry, 'Classe do personagem');
+        return {
+          name: this.sanitizeText(entry.name, 80, 'Nome da classe', false),
+          subclass: this.sanitizeText(entry.subclass ?? '', 80, 'Subclasse', true),
+          level: this.validateIntRange(entry.level, 1, 20, 'Nível da classe'),
+          hitDie: entry.hitDie
+            ? this.sanitizeText(entry.hitDie, 10, 'Dado de vida da classe', true).toLowerCase()
+            : undefined
+        };
+      });
+    }
+    if (input.savingThrows !== undefined) {
+      if (!Array.isArray(input.savingThrows) || input.savingThrows.length > 12) {
+        throw new ValidationError('Lista de salvaguardas inválida.');
+      }
+      result.savingThrows = input.savingThrows.map((entry): CharacterSaveEntry => {
+        this.assertObject(entry, 'Salvaguarda');
+        return {
+          ability: this.validateEnum(entry.ability, VALID_ABILITY_KEYS, 'Atributo da salvaguarda'),
+          proficient: this.validateBoolean(entry.proficient, 'Proficiência em salvaguarda'),
+          bonus:
+            entry.bonus === undefined
+              ? 0
+              : this.validateIntRange(entry.bonus, -20, 30, 'Bônus extra de salvaguarda')
+        };
+      });
+    }
+    if (input.skills !== undefined) {
+      if (!Array.isArray(input.skills) || input.skills.length > 40) {
+        throw new ValidationError('Lista de perícias inválida.');
+      }
+      result.skills = input.skills.map((entry): CharacterSkillEntry => {
+        this.assertObject(entry, 'Perícia');
+        return {
+          id: this.sanitizeText(entry.id, 60, 'ID da perícia', false),
+          label: this.sanitizeText(entry.label, 80, 'Nome da perícia', false),
+          ability: this.validateEnum(entry.ability, VALID_ABILITY_KEYS, 'Atributo da perícia'),
+          proficiency: this.validateEnum(entry.proficiency, VALID_SKILL_PROFS, 'Nível de proficiência'),
+          bonus:
+            entry.bonus === undefined
+              ? 0
+              : this.validateIntRange(entry.bonus, -20, 30, 'Bônus extra de perícia')
+        };
+      });
+    }
+    if (input.proficienciesLanguages !== undefined) {
+      if (!Array.isArray(input.proficienciesLanguages) || input.proficienciesLanguages.length > 80) {
+        throw new ValidationError('Lista de proficiências e idiomas inválida.');
+      }
+      result.proficienciesLanguages = input.proficienciesLanguages
+        .map((item) => this.sanitizeText(item, 120, 'Proficiência/Idioma', true))
+        .filter((item) => item.length > 0);
+    }
+    if (input.damageResistances !== undefined) {
+      if (!Array.isArray(input.damageResistances) || input.damageResistances.length > 40) {
+        throw new ValidationError('Lista de resistências/RD inválida.');
+      }
+      result.damageResistances = input.damageResistances.map((entry) => {
+        this.assertObject(entry, 'Resistência a dano');
+        return {
+          id: this.sanitizeText(entry.id, 60, 'ID da resistência', false),
+          damageType: this.sanitizeText(entry.damageType, 60, 'Tipo de dano', false),
+          kind: this.validateEnum(
+            entry.kind,
+            ['resistance', 'immunity', 'vulnerability', 'reduction'] as const,
+            'Tipo de mitigação'
+          ),
+          value:
+            entry.value === undefined
+              ? undefined
+              : this.validateIntRange(entry.value, 0, 999, 'Valor de RD'),
+          active: this.validateBoolean(entry.active, 'Ativo')
+        };
+      });
+    }
+    if (input.personalityTraits !== undefined) {
+      result.personalityTraits = this.sanitizeText(
+        input.personalityTraits,
+        2000,
+        'Traços de personalidade',
+        true
+      );
+    }
+    if (input.ideals !== undefined) {
+      result.ideals = this.sanitizeText(input.ideals, 2000, 'Ideais', true);
+    }
+    if (input.bonds !== undefined) {
+      result.bonds = this.sanitizeText(input.bonds, 2000, 'Vínculos', true);
+    }
+    if (input.flaws !== undefined) {
+      result.flaws = this.sanitizeText(input.flaws, 2000, 'Defeitos', true);
+    }
+    if (input.lore !== undefined) {
+      result.lore = this.sanitizeText(input.lore, 10000, 'História do personagem', true);
+    }
+    if (input.attributes !== undefined) {
+      if (!input.attributes || typeof input.attributes !== 'object' || Array.isArray(input.attributes)) {
+        throw new ValidationError('Mapa de atributos estendidos inválido.');
+      }
+      const cleanAttrs: Record<string, number> = {};
+      for (const [k, v] of Object.entries(input.attributes).slice(0, 30)) {
+        const key = this.sanitizeText(k, 40, 'Chave de atributo', false);
+        cleanAttrs[key] = this.validateIntRange(v, -100, 1000, `Atributo ${key}`);
+      }
+      result.attributes = cleanAttrs;
+    }
+    if (input.attacksSpells !== undefined) {
+      if (!Array.isArray(input.attacksSpells) || input.attacksSpells.length > 60) {
+        throw new ValidationError('Lista de ataques/conjurações inválida.');
+      }
+      result.attacksSpells = input.attacksSpells;
+    }
+    if (input.globalDamageModifiers !== undefined) {
+      if (!Array.isArray(input.globalDamageModifiers) || input.globalDamageModifiers.length > 30) {
+        throw new ValidationError('Lista de modificadores globais de dano inválida.');
+      }
+      result.globalDamageModifiers = input.globalDamageModifiers;
+    }
+    if (input.featuresResources !== undefined) {
+      if (!Array.isArray(input.featuresResources) || input.featuresResources.length > 60) {
+        throw new ValidationError('Lista de recursos/habilidades inválida.');
+      }
+      result.featuresResources = input.featuresResources;
+    }
+    if (input.questsTasks !== undefined) {
+      if (!Array.isArray(input.questsTasks) || input.questsTasks.length > 100) {
+        throw new ValidationError('Lista de missões inválida.');
+      }
+      result.questsTasks = input.questsTasks;
+    }
+    if (input.customTabs !== undefined) {
+      if (!Array.isArray(input.customTabs) || input.customTabs.length > 20) {
+        throw new ValidationError('Lista de abas personalizadas inválida.');
+      }
+      result.customTabs = input.customTabs;
+    }
+    if (input.titles !== undefined) {
+      if (!Array.isArray(input.titles) || input.titles.length > 50) {
+        throw new ValidationError('Lista de títulos inválida.');
+      }
+      result.titles = input.titles;
+    }
+    if (input.gallery !== undefined) {
+      if (!Array.isArray(input.gallery) || input.gallery.length > 40) {
+        throw new ValidationError('Galeria inválida.');
+      }
+      result.gallery = input.gallery
+        .map((g) => this.sanitizeText(g, 500, 'Item de galeria', true))
+        .filter((g) => g.length > 0);
+    }
+    if (input.relationships !== undefined) {
+      if (!Array.isArray(input.relationships) || input.relationships.length > 60) {
+        throw new ValidationError('Lista de relacionamentos inválida.');
+      }
+      result.relationships = input.relationships;
+    }
+
+    return result;
   }
 
   public validateInventoryItemInput(input: InventoryItemInput): InventoryItemInput {

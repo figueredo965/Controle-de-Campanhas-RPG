@@ -1,9 +1,25 @@
 import { RowDataPacket } from 'mysql2/promise';
+import { DndRulesHelper } from '../shared/DndRulesHelper';
 import {
+  CharacterAttackEntry,
+  CharacterClassEntry,
+  CharacterCustomTabEntry,
   CharacterDTO,
+  CharacterDamageResistanceEntry,
+  CharacterGlobalDamageModEntry,
   CharacterInput,
+  CharacterQuestEntry,
+  CharacterRelationshipEntry,
+  CharacterResourceEntry,
+  CharacterSaveEntry,
+  CharacterSkillEntry,
+  CharacterTitleEntry,
+  CharacterType,
+  CharacterVisibility,
   InventoryItemDTO,
   InventoryItemInput,
+  RollMode,
+  RollVisibility
 } from '../shared/types';
 import { BaseRepository } from './BaseRepository';
 
@@ -28,6 +44,44 @@ interface CharacterRow extends RowDataPacket {
   charisma: number;
   xp: number;
   notes: string;
+  character_type?: CharacterType;
+  race_species?: string | null;
+  subrace?: string | null;
+  creature_type?: string | null;
+  classes_json?: string | null;
+  background_ascendant?: string | null;
+  alignment?: string | null;
+  inspiration?: number | boolean;
+  hp_temp?: number;
+  hit_dice_total?: number;
+  hit_dice_current?: number;
+  hit_die_type?: string | null;
+  death_saves_success?: number;
+  death_saves_fail?: number;
+  damage_resistances_json?: string | null;
+  initiative_bonus?: number;
+  speed?: string | null;
+  passive_perception?: number | null;
+  roll_visibility?: RollVisibility;
+  roll_mode?: RollMode;
+  attributes_json?: string | null;
+  saving_throws_json?: string | null;
+  skills_json?: string | null;
+  proficiencies_languages_json?: string | null;
+  attacks_spells_json?: string | null;
+  global_damage_modifiers_json?: string | null;
+  features_resources_json?: string | null;
+  personality_traits?: string | null;
+  ideals?: string | null;
+  bonds?: string | null;
+  flaws?: string | null;
+  quests_tasks_json?: string | null;
+  custom_tabs_json?: string | null;
+  lore?: string | null;
+  titles_json?: string | null;
+  gallery?: string | null;
+  relationships?: string | null;
+  visibility?: CharacterVisibility;
   created_at: Date | string;
 }
 
@@ -59,7 +113,62 @@ interface InventoryItemContextRow extends RowDataPacket {
  * Repository for managing D&D player characters and their inventory items.
  */
 export class CharacterRepository extends BaseRepository {
+  private parseJsonArray<T>(raw: string | null | undefined, fallback: T[]): T[] {
+    if (!raw || typeof raw !== 'string') {
+      return fallback;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private parseJsonRecord(raw: string | null | undefined): Record<string, number> {
+    if (!raw || typeof raw !== 'string') {
+      return {};
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          out[k] = v;
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
   private mapCharacterRow(row: CharacterRow): CharacterDTO {
+    const level = this.toNumber(row.level, 1);
+    const hitDiceTotal = this.toNumber(row.hit_dice_total, level);
+    const wisdom = this.toNumber(row.wisdom, 10);
+    const savingThrows = this.parseJsonArray<CharacterSaveEntry>(
+      row.saving_throws_json,
+      DndRulesHelper.createDefaultSavingThrows()
+    );
+    const skills = this.parseJsonArray<CharacterSkillEntry>(
+      row.skills_json,
+      DndRulesHelper.createDefaultSkills()
+    );
+    const perceptionEntry = skills.find((s) => s.id === 'perception');
+    const computedPassive = DndRulesHelper.getPassivePerception(
+      wisdom,
+      level,
+      perceptionEntry?.proficiency ?? 'none',
+      perceptionEntry?.bonus ?? 0
+    );
+    const classes = this.parseJsonArray<CharacterClassEntry>(row.classes_json, [
+      { name: row.character_class, level }
+    ]);
+
     return {
       id: this.toNumber(row.id),
       campaignId: this.toNumber(row.campaign_id),
@@ -69,7 +178,7 @@ export class CharacterRepository extends BaseRepository {
       name: row.name,
       race: row.race,
       characterClass: row.character_class,
-      level: this.toNumber(row.level, 1),
+      level,
       hpCurrent: this.toNumber(row.hp_current, 10),
       hpMax: this.toNumber(row.hp_max, 10),
       armorClass: this.toNumber(row.armor_class, 10),
@@ -77,10 +186,57 @@ export class CharacterRepository extends BaseRepository {
       dexterity: this.toNumber(row.dexterity, 10),
       constitution: this.toNumber(row.constitution, 10),
       intelligence: this.toNumber(row.intelligence, 10),
-      wisdom: this.toNumber(row.wisdom, 10),
+      wisdom,
       charisma: this.toNumber(row.charisma, 10),
       xp: this.toNumber(row.xp, 0),
       notes: row.notes,
+      characterType: row.character_type === 'npc' ? 'npc' : 'pc',
+      raceSpecies: row.race_species ?? row.race,
+      subrace: row.subrace ?? '',
+      creatureType: row.creature_type ?? 'Humanoide',
+      classes,
+      backgroundAscendant: row.background_ascendant ?? '',
+      alignment: row.alignment ?? '',
+      inspiration: Boolean(row.inspiration),
+      hpTemp: Math.max(0, this.toNumber(row.hp_temp, 0)),
+      hitDiceTotal: Math.max(1, hitDiceTotal),
+      hitDiceCurrent: Math.max(0, Math.min(Math.max(1, hitDiceTotal), this.toNumber(row.hit_dice_current, hitDiceTotal))),
+      hitDieType: row.hit_die_type || 'd8',
+      deathSavesSuccess: Math.max(0, Math.min(3, this.toNumber(row.death_saves_success, 0))),
+      deathSavesFail: Math.max(0, Math.min(3, this.toNumber(row.death_saves_fail, 0))),
+      damageResistances: this.parseJsonArray<CharacterDamageResistanceEntry>(row.damage_resistances_json, []),
+      initiativeBonus: this.toNumber(row.initiative_bonus, 0),
+      speed: row.speed || '9 m (30 ft)',
+      passivePerception:
+        row.passive_perception !== null && row.passive_perception !== undefined
+          ? this.toNumber(row.passive_perception, computedPassive)
+          : computedPassive,
+      rollVisibility: row.roll_visibility === 'gm' ? 'gm' : 'public',
+      rollMode:
+        row.roll_mode === 'advantage' || row.roll_mode === 'disadvantage'
+          ? row.roll_mode
+          : 'normal',
+      attributes: this.parseJsonRecord(row.attributes_json),
+      savingThrows,
+      skills,
+      proficienciesLanguages: this.parseJsonArray<string>(row.proficiencies_languages_json, []),
+      attacksSpells: this.parseJsonArray<CharacterAttackEntry>(row.attacks_spells_json, []),
+      globalDamageModifiers: this.parseJsonArray<CharacterGlobalDamageModEntry>(
+        row.global_damage_modifiers_json,
+        []
+      ),
+      featuresResources: this.parseJsonArray<CharacterResourceEntry>(row.features_resources_json, []),
+      personalityTraits: row.personality_traits ?? '',
+      ideals: row.ideals ?? '',
+      bonds: row.bonds ?? '',
+      flaws: row.flaws ?? '',
+      questsTasks: this.parseJsonArray<CharacterQuestEntry>(row.quests_tasks_json, []),
+      customTabs: this.parseJsonArray<CharacterCustomTabEntry>(row.custom_tabs_json, []),
+      lore: row.lore ?? '',
+      titles: this.parseJsonArray<CharacterTitleEntry>(row.titles_json, []),
+      gallery: this.parseJsonArray<string>(row.gallery, []),
+      relationships: this.parseJsonArray<CharacterRelationshipEntry>(row.relationships, []),
+      visibility: row.visibility === 'private_gm' ? 'private_gm' : 'shared_players',
       createdAt: this.toIsoString(row.created_at),
     };
   }
@@ -146,14 +302,91 @@ export class CharacterRepository extends BaseRepository {
     };
   }
 
+  private buildExtendedPersistenceValues(input: CharacterInput): Array<string | number | boolean | null> {
+    const raceSpecies = (input.raceSpecies ?? input.race).trim();
+    const classes =
+      input.classes && input.classes.length > 0
+        ? input.classes
+        : [{ name: input.characterClass.trim(), level: input.level }];
+    const hitDiceTotal = Math.max(1, Math.floor(input.hitDiceTotal ?? input.level));
+    const hitDiceCurrent = Math.max(
+      0,
+      Math.min(hitDiceTotal, Math.floor(input.hitDiceCurrent ?? hitDiceTotal))
+    );
+    const savingThrows =
+      input.savingThrows && input.savingThrows.length > 0
+        ? input.savingThrows
+        : DndRulesHelper.createDefaultSavingThrows();
+    const skills =
+      input.skills && input.skills.length > 0
+        ? input.skills
+        : DndRulesHelper.createDefaultSkills();
+
+    return [
+      input.characterType ?? 'pc',
+      raceSpecies,
+      input.subrace?.trim() ?? '',
+      input.creatureType?.trim() || 'Humanoide',
+      JSON.stringify(classes),
+      input.backgroundAscendant?.trim() ?? '',
+      input.alignment?.trim() ?? '',
+      input.inspiration ? 1 : 0,
+      Math.max(0, Math.floor(input.hpTemp ?? 0)),
+      hitDiceTotal,
+      hitDiceCurrent,
+      input.hitDieType?.trim() || 'd8',
+      Math.max(0, Math.min(3, Math.floor(input.deathSavesSuccess ?? 0))),
+      Math.max(0, Math.min(3, Math.floor(input.deathSavesFail ?? 0))),
+      JSON.stringify(input.damageResistances ?? []),
+      Math.trunc(input.initiativeBonus ?? 0),
+      input.speed?.trim() || '9 m (30 ft)',
+      input.passivePerception ?? null,
+      input.rollVisibility ?? 'public',
+      input.rollMode ?? 'normal',
+      JSON.stringify(input.attributes ?? {}),
+      JSON.stringify(savingThrows),
+      JSON.stringify(skills),
+      JSON.stringify(input.proficienciesLanguages ?? []),
+      JSON.stringify(input.attacksSpells ?? []),
+      JSON.stringify(input.globalDamageModifiers ?? []),
+      JSON.stringify(input.featuresResources ?? []),
+      input.personalityTraits ?? '',
+      input.ideals ?? '',
+      input.bonds ?? '',
+      input.flaws ?? '',
+      JSON.stringify(input.questsTasks ?? []),
+      JSON.stringify(input.customTabs ?? []),
+      input.lore ?? '',
+      JSON.stringify(input.titles ?? []),
+      JSON.stringify(input.gallery ?? []),
+      JSON.stringify(input.relationships ?? []),
+      input.visibility ?? 'shared_players',
+    ];
+  }
+
   public async create(input: CharacterInput): Promise<CharacterDTO> {
     const result = await this.db.execute(
       `INSERT INTO characters (
          campaign_id, player_id, name, race, character_class, level,
          hp_current, hp_max, armor_class,
          strength, dexterity, constitution, intelligence, wisdom, charisma,
-         xp, notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         xp, notes,
+         character_type, race_species, subrace, creature_type, classes_json,
+         background_ascendant, alignment, inspiration, hp_temp,
+         hit_dice_total, hit_dice_current, hit_die_type,
+         death_saves_success, death_saves_fail, damage_resistances_json,
+         initiative_bonus, speed, passive_perception,
+         roll_visibility, roll_mode, attributes_json, saving_throws_json,
+         skills_json, proficiencies_languages_json, attacks_spells_json,
+         global_damage_modifiers_json, features_resources_json,
+         personality_traits, ideals, bonds, flaws,
+         quests_tasks_json, custom_tabs_json, lore, titles_json,
+         gallery, relationships, visibility
+       ) VALUES (
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       )`,
       [
         input.campaignId,
         input.playerId,
@@ -172,6 +405,7 @@ export class CharacterRepository extends BaseRepository {
         input.charisma,
         input.xp,
         input.notes ?? '',
+        ...this.buildExtendedPersistenceValues(input),
       ]
     );
 
@@ -201,7 +435,45 @@ export class CharacterRepository extends BaseRepository {
            wisdom = ?,
            charisma = ?,
            xp = ?,
-           notes = ?
+           notes = ?,
+           character_type = ?,
+           race_species = ?,
+           subrace = ?,
+           creature_type = ?,
+           classes_json = ?,
+           background_ascendant = ?,
+           alignment = ?,
+           inspiration = ?,
+           hp_temp = ?,
+           hit_dice_total = ?,
+           hit_dice_current = ?,
+           hit_die_type = ?,
+           death_saves_success = ?,
+           death_saves_fail = ?,
+           damage_resistances_json = ?,
+           initiative_bonus = ?,
+           speed = ?,
+           passive_perception = ?,
+           roll_visibility = ?,
+           roll_mode = ?,
+           attributes_json = ?,
+           saving_throws_json = ?,
+           skills_json = ?,
+           proficiencies_languages_json = ?,
+           attacks_spells_json = ?,
+           global_damage_modifiers_json = ?,
+           features_resources_json = ?,
+           personality_traits = ?,
+           ideals = ?,
+           bonds = ?,
+           flaws = ?,
+           quests_tasks_json = ?,
+           custom_tabs_json = ?,
+           lore = ?,
+           titles_json = ?,
+           gallery = ?,
+           relationships = ?,
+           visibility = ?
        WHERE id = ?`,
       [
         input.campaignId,
@@ -221,6 +493,7 @@ export class CharacterRepository extends BaseRepository {
         input.charisma,
         input.xp,
         input.notes ?? '',
+        ...this.buildExtendedPersistenceValues(input),
         id,
       ]
     );

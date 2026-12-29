@@ -64,6 +64,11 @@ export class QuickInfoPanel {
     this.diceSectionHost = updated;
   }
 
+  public recordExternalRoll(result: DiceRollResult): void {
+    this.rollHistory = [result, ...this.rollHistory].slice(0, 6);
+    this.refreshDiceRollerSection();
+  }
+
   private buildNextSessionSection(state: QuickInfoPanelState): HTMLElement {
     const section = DomHelper.createElement('section', { className: 'vtt-quick-section' });
     const camp = state.activeCampaign;
@@ -401,11 +406,11 @@ export class QuickInfoPanel {
             children: [
               DomHelper.createElement('div', {
                 className: 'xsmall fw-semibold',
-                text: `${latest.formula}${latest.isNatural20 ? ' • Crítico!' : latest.isNatural1 ? ' • Falha!' : ''}`
+                text: `${latest.formula}${latest.visibility === 'gm' ? ' • [MESTRE]' : ''}${latest.isNatural20 ? ' • Crítico!' : latest.isNatural1 ? ' • Falha!' : ''}`
               }),
               DomHelper.createElement('div', {
                 className: 'xsmall vtt-muted',
-                text: `Dado: [${latest.rolls.join(', ')}] • ${latest.timestamp}`
+                text: `Dado: [${latest.rolls.join(', ')}]${latest.chosenRoll !== undefined && latest.rolls.length > 1 ? ` → ${latest.chosenRoll}` : ''} • ${latest.timestamp}`
               })
             ]
           }),

@@ -152,6 +152,44 @@ export class SchemaManager {
           charisma INT NOT NULL DEFAULT 10,
           xp INT UNSIGNED NOT NULL DEFAULT 0,
           notes TEXT NOT NULL,
+          character_type ENUM('pc', 'npc') NOT NULL DEFAULT 'pc',
+          race_species VARCHAR(100) NULL,
+          subrace VARCHAR(100) NULL,
+          creature_type VARCHAR(80) NOT NULL DEFAULT 'Humanoide',
+          classes_json LONGTEXT NULL,
+          background_ascendant VARCHAR(120) NULL,
+          alignment VARCHAR(80) NULL,
+          inspiration TINYINT(1) NOT NULL DEFAULT 0,
+          hp_temp INT NOT NULL DEFAULT 0,
+          hit_dice_total INT NOT NULL DEFAULT 1,
+          hit_dice_current INT NOT NULL DEFAULT 1,
+          hit_die_type VARCHAR(10) NOT NULL DEFAULT 'd8',
+          death_saves_success TINYINT UNSIGNED NOT NULL DEFAULT 0,
+          death_saves_fail TINYINT UNSIGNED NOT NULL DEFAULT 0,
+          damage_resistances_json LONGTEXT NULL,
+          initiative_bonus INT NOT NULL DEFAULT 0,
+          speed VARCHAR(60) NOT NULL DEFAULT '9 m (30 ft)',
+          passive_perception INT NULL,
+          roll_visibility ENUM('public', 'gm') NOT NULL DEFAULT 'public',
+          roll_mode ENUM('advantage', 'normal', 'disadvantage') NOT NULL DEFAULT 'normal',
+          attributes_json LONGTEXT NULL,
+          saving_throws_json LONGTEXT NULL,
+          skills_json LONGTEXT NULL,
+          proficiencies_languages_json LONGTEXT NULL,
+          attacks_spells_json LONGTEXT NULL,
+          global_damage_modifiers_json LONGTEXT NULL,
+          features_resources_json LONGTEXT NULL,
+          personality_traits TEXT NULL,
+          ideals TEXT NULL,
+          bonds TEXT NULL,
+          flaws TEXT NULL,
+          quests_tasks_json LONGTEXT NULL,
+          custom_tabs_json LONGTEXT NULL,
+          lore LONGTEXT NULL,
+          titles_json LONGTEXT NULL,
+          gallery LONGTEXT NULL,
+          relationships LONGTEXT NULL,
+          visibility ENUM('private_gm', 'shared_players') NOT NULL DEFAULT 'shared_players',
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           INDEX idx_characters_campaign_id (campaign_id),
@@ -377,6 +415,72 @@ export class SchemaManager {
     await this.ensureCampaignUpdatedAtColumn();
     await this.ensureSessionsUniqueCampaignNumber();
     await this.ensureCampaignSystemIdColumn();
+    await this.ensureCharacterExtendedColumns();
+  }
+
+  private async ensureCharacterExtendedColumns(): Promise<void> {
+    const version = '004_character_extended_sheet';
+    const columnDefs: ReadonlyArray<[string, string]> = [
+      ['character_type', "ENUM('pc', 'npc') NOT NULL DEFAULT 'pc'"],
+      ['race_species', 'VARCHAR(100) NULL'],
+      ['subrace', 'VARCHAR(100) NULL'],
+      ['creature_type', "VARCHAR(80) NOT NULL DEFAULT 'Humanoide'"],
+      ['classes_json', 'LONGTEXT NULL'],
+      ['background_ascendant', 'VARCHAR(120) NULL'],
+      ['alignment', 'VARCHAR(80) NULL'],
+      ['inspiration', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['hp_temp', 'INT NOT NULL DEFAULT 0'],
+      ['hit_dice_total', 'INT NOT NULL DEFAULT 1'],
+      ['hit_dice_current', 'INT NOT NULL DEFAULT 1'],
+      ['hit_die_type', "VARCHAR(10) NOT NULL DEFAULT 'd8'"],
+      ['death_saves_success', 'TINYINT UNSIGNED NOT NULL DEFAULT 0'],
+      ['death_saves_fail', 'TINYINT UNSIGNED NOT NULL DEFAULT 0'],
+      ['damage_resistances_json', 'LONGTEXT NULL'],
+      ['initiative_bonus', 'INT NOT NULL DEFAULT 0'],
+      ['speed', "VARCHAR(60) NOT NULL DEFAULT '9 m (30 ft)'"],
+      ['passive_perception', 'INT NULL'],
+      ['roll_visibility', "ENUM('public', 'gm') NOT NULL DEFAULT 'public'"],
+      ['roll_mode', "ENUM('advantage', 'normal', 'disadvantage') NOT NULL DEFAULT 'normal'"],
+      ['attributes_json', 'LONGTEXT NULL'],
+      ['saving_throws_json', 'LONGTEXT NULL'],
+      ['skills_json', 'LONGTEXT NULL'],
+      ['proficiencies_languages_json', 'LONGTEXT NULL'],
+      ['attacks_spells_json', 'LONGTEXT NULL'],
+      ['global_damage_modifiers_json', 'LONGTEXT NULL'],
+      ['features_resources_json', 'LONGTEXT NULL'],
+      ['personality_traits', 'TEXT NULL'],
+      ['ideals', 'TEXT NULL'],
+      ['bonds', 'TEXT NULL'],
+      ['flaws', 'TEXT NULL'],
+      ['quests_tasks_json', 'LONGTEXT NULL'],
+      ['custom_tabs_json', 'LONGTEXT NULL'],
+      ['lore', 'LONGTEXT NULL'],
+      ['titles_json', 'LONGTEXT NULL'],
+      ['gallery', 'LONGTEXT NULL'],
+      ['relationships', 'LONGTEXT NULL'],
+      ['visibility', "ENUM('private_gm', 'shared_players') NOT NULL DEFAULT 'shared_players'"]
+    ];
+
+    const existingRows = await this.db.query<RowDataPacket>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'characters'`
+    );
+    const existingSet = new Set(existingRows.map((row) => String(row.COLUMN_NAME).toLowerCase()));
+
+    for (const [colName, colDef] of columnDefs) {
+      if (!existingSet.has(colName)) {
+        await this.db.executeDDL(`ALTER TABLE characters ADD COLUMN ${colName} ${colDef}`);
+      }
+    }
+
+    if (!(await this.hasMigration(version))) {
+      await this.recordMigration(
+        version,
+        'Expande tabela characters com campos completos da folha 3 colunas (Sprint 3)'
+      );
+    }
   }
 
   private async ensureCampaignSystemIdColumn(): Promise<void> {

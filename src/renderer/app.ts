@@ -150,7 +150,12 @@ class AppController {
       onOpenCharacterInventory: openCharacterInventory
     });
     this.playersView = new PlayersView(this.api, refreshAll, navigate);
-    this.characterView = new CharacterView(this.api, openCharacterInventory, refreshAll);
+    this.characterView = new CharacterView(
+      this.api,
+      openCharacterInventory,
+      refreshAll,
+      (roll) => this.quickInfoPanel.recordExternalRoll(roll)
+    );
     this.journalView = new JournalView(navigate);
     this.sessionView = new SessionView(this.api, refreshAll);
     this.tabletopView = new TabletopView(this.api);
@@ -632,6 +637,7 @@ class AppController {
           currentUser: this.currentUser,
           activeCampaignId: this.activeCampaignId,
           activeCampaignName,
+          activeCampaignSystemLabel: activeCampaign?.systemVersion ?? 'D&D 5e',
           players: this.players
         });
         break;

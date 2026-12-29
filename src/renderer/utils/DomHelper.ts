@@ -1,4 +1,50 @@
 import type { XpProgressInfo } from '../../shared/DndRulesHelper';
+import type { AbilityKey, RollMode, RollVisibility } from '../../shared/types';
+
+export interface SheetAbilityCatalogItem {
+  key: AbilityKey;
+  label: string;
+  shortLabel: string;
+}
+
+export interface SheetSkillCatalogItem {
+  id: string;
+  label: string;
+  ability: AbilityKey;
+}
+
+/**
+ * Catálogos espelhados de `src/shared/DndRulesHelper.ts` para manter o Renderer em ESM puro.
+ */
+export const SHEET_ABILITIES: readonly SheetAbilityCatalogItem[] = [
+  { key: 'strength', label: 'Força', shortLabel: 'FOR' },
+  { key: 'dexterity', label: 'Destreza', shortLabel: 'DES' },
+  { key: 'constitution', label: 'Constituição', shortLabel: 'CON' },
+  { key: 'intelligence', label: 'Inteligência', shortLabel: 'INT' },
+  { key: 'wisdom', label: 'Sabedoria', shortLabel: 'SAB' },
+  { key: 'charisma', label: 'Carisma', shortLabel: 'CAR' }
+];
+
+export const SHEET_SKILLS: readonly SheetSkillCatalogItem[] = [
+  { id: 'acrobatics', label: 'Acrobacia', ability: 'dexterity' },
+  { id: 'animal-handling', label: 'Adestrar Animais', ability: 'wisdom' },
+  { id: 'arcana', label: 'Arcanismo', ability: 'intelligence' },
+  { id: 'athletics', label: 'Atletismo', ability: 'strength' },
+  { id: 'deception', label: 'Enganação', ability: 'charisma' },
+  { id: 'history', label: 'História', ability: 'intelligence' },
+  { id: 'insight', label: 'Intuição', ability: 'wisdom' },
+  { id: 'intimidation', label: 'Intimidação', ability: 'charisma' },
+  { id: 'investigation', label: 'Investigação', ability: 'intelligence' },
+  { id: 'medicine', label: 'Medicina', ability: 'wisdom' },
+  { id: 'nature', label: 'Natureza', ability: 'intelligence' },
+  { id: 'perception', label: 'Percepção', ability: 'wisdom' },
+  { id: 'performance', label: 'Atuação', ability: 'charisma' },
+  { id: 'persuasion', label: 'Persuasão', ability: 'charisma' },
+  { id: 'religion', label: 'Religião', ability: 'intelligence' },
+  { id: 'sleight-of-hand', label: 'Prestidigitação', ability: 'dexterity' },
+  { id: 'stealth', label: 'Furtividade', ability: 'dexterity' },
+  { id: 'survival', label: 'Sobrevivência', ability: 'wisdom' }
+];
 
 /**
  * Tabela espelhada de `src/shared/DndRulesHelper.ts` para manter o Renderer em ESM puro
@@ -28,6 +74,10 @@ export interface DiceRollResult {
   isNatural20: boolean;
   isNatural1: boolean;
   timestamp: string;
+  label?: string;
+  visibility?: RollVisibility;
+  rollMode?: RollMode;
+  chosenRoll?: number;
 }
 
 export type { XpProgressInfo };
@@ -238,6 +288,55 @@ export class DomHelper {
       isNatural20: safeSides === 20 && safeCount === 1 && rolls[0] === 20,
       isNatural1: safeSides === 20 && safeCount === 1 && rolls[0] === 1,
       timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    };
+  }
+
+  public static rollD20Check(
+    label: string,
+    modifier: number,
+    mode: RollMode,
+    visibility: RollVisibility
+  ): DiceRollResult {
+    const safeMod = Number.isFinite(modifier) ? Math.trunc(modifier) : 0;
+    const rollOne = (): number => {
+      if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return (arr[0] % 20) + 1;
+      }
+      return Math.floor(Math.random() * 20) + 1;
+    };
+
+    const r1 = rollOne();
+    const rolls = mode === 'normal' ? [r1] : [r1, rollOne()];
+    const chosenRoll =
+      mode === 'advantage'
+        ? Math.max(rolls[0], rolls[1])
+        : mode === 'disadvantage'
+          ? Math.min(rolls[0], rolls[1])
+          : rolls[0];
+    const modText = safeMod === 0 ? '' : safeMod > 0 ? `+${safeMod}` : `${safeMod}`;
+    const modeTag =
+      mode === 'advantage' ? ' (Vant)' : mode === 'disadvantage' ? ' (Desv)' : '';
+
+    return {
+      formula: `${label}: 1d20${modText}${modeTag}`,
+      sides: 20,
+      count: rolls.length,
+      modifier: safeMod,
+      rolls,
+      chosenRoll,
+      total: chosenRoll + safeMod,
+      isNatural20: chosenRoll === 20,
+      isNatural1: chosenRoll === 1,
+      timestamp: new Date().toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      }),
+      label,
+      visibility,
+      rollMode: mode
     };
   }
 
