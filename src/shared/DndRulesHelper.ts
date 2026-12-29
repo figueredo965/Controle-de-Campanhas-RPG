@@ -1,7 +1,11 @@
+import crypto from 'crypto';
 import {
   AbilityKey,
+  CharacterCoins,
+  CharacterResourceEntry,
   CharacterSaveEntry,
   CharacterSkillEntry,
+  CharacterSpellSlotEntry,
   CurrencyConversionDTO,
   SkillProficiencyLevel
 } from './types';
@@ -273,5 +277,162 @@ export class DndRulesHelper {
   public static formatSignedNumber(value: number): string {
     const safe = Number.isFinite(value) ? Math.trunc(value) : 0;
     return safe >= 0 ? `+${safe}` : `${safe}`;
+  }
+
+  /**
+   * Calcula o peso total das moedas no padrão D&D 5e (50 moedas = 1 lb).
+   */
+  public static getCoinsWeight(coins: Partial<CharacterCoins> | undefined): number {
+    if (!coins) {
+      return 0;
+    }
+    const totalCount =
+      Math.max(0, Math.floor(coins.pp ?? 0)) +
+      Math.max(0, Math.floor(coins.gp ?? 0)) +
+      Math.max(0, Math.floor(coins.ep ?? 0)) +
+      Math.max(0, Math.floor(coins.sp ?? 0)) +
+      Math.max(0, Math.floor(coins.cp ?? 0));
+    return Number((totalCount / 50).toFixed(2));
+  }
+
+  /**
+   * Capacidade de carga (15 × FOR × multiplicador de tamanho / Powerful Build).
+   */
+  public static getCarryCapacity(strength: number, carryMultiplier = 1): number {
+    const safeStr = Math.max(1, Math.floor(strength));
+    const safeMult = Number.isFinite(carryMultiplier) && carryMultiplier > 0 ? carryMultiplier : 1;
+    return Number((safeStr * 15 * safeMult).toFixed(2));
+  }
+
+  /**
+   * Avalia uma expressão de dados avançada (`NdXkhY`, `4d6kh3`, `1d8+1d6+4`, `2d6-1`),
+   * utilizando `crypto.randomInt` e dobrando apenas os dados em acerto crítico.
+   */
+  public static evaluateDiceExpression(
+    expression: string,
+    options: { isCritical?: boolean; rng?: (sides: number) => number } = {}
+  ): {
+    formula: string;
+    total: number;
+    terms: Array<{ token: string; rolls: number[]; kept: number[]; subtotal: number }>;
+    flatBonus: number;
+    isCritical: boolean;
+  } {
+    const isCritical = Boolean(options.isCritical);
+    const rollDie =
+      options.rng ??
+      ((sides: number): number => {
+        if (sides <= 1) return 1;
+        return crypto.randomInt(1, sides + 1);
+      });
+
+    const cleaned = String(expression ?? '').replace(/\s+/g, '');
+    if (!cleaned || cleaned.length > 160 || !/^[+-]?[0-9dDkKhH+\-]+$/.test(cleaned)) {
+      throw new Error('Expressão de dados inválida. Ex.: 1d8+4, 4d6kh3, 1d8+1d6+3.');
+    }
+
+    const tokens = cleaned.match(/[+-]?[^+-]+/g) ?? [];
+    if (tokens.length === 0) {
+      throw new Error('Expressão de dados vazia.');
+    }
+
+    const terms: Array<{ token: string; rolls: number[]; kept: number[]; subtotal: number }> = [];
+    let flatBonus = 0;
+    let total = 0;
+
+    for (const rawToken of tokens) {
+      const sign = rawToken.startsWith('-') ? -1 : 1;
+      const body = rawToken.replace(/^[+-]/, '');
+
+      const diceMatch = /^(\d*)d(\d+)(?:kh(\d+))?$/i.exec(body);
+      if (diceMatch) {
+        const baseCount = diceMatch[1] ? Math.max(1, Math.min(50, Number(diceMatch[1]))) : 1;
+        const count = isCritical ? Math.min(100, baseCount * 2) : baseCount;
+        const sides = Math.max(2, Math.min(1000, Number(diceMatch[2])));
+        const keepHighest = diceMatch[3]
+          ? Math.max(1, Math.min(count, Number(diceMatch[3]) * (isCritical ? 2 : 1)))
+          : count;
+
+        const rolls: number[] = [];
+        for (let i = 0; i < count; i++) {
+          rolls.push(rollDie(sides));
+        }
+
+        const sortedDesc = [...rolls].sort((a, b) => b - a);
+        const kept = keepHighest < rolls.length ? sortedDesc.slice(0, keepHighest) : rolls;
+        const subtotal = kept.reduce((acc, n) => acc + n, 0) * sign;
+        total += subtotal;
+        terms.push({ token: rawToken, rolls, kept, subtotal });
+      } else if (/^\d+$/.test(body)) {
+        const val = Number(body) * sign;
+        flatBonus += val;
+        total += val;
+      } else {
+        throw new Error(`Termo inválido na fórmula: "${rawToken}".`);
+      }
+    }
+
+    return { formula: cleaned, total, terms, flatBonus, isCritical };
+  }
+
+  /**
+   * Calcula o resultado de Descanso Curto ou Longo para D&D 5e (2014) ou D&D 5.5 (2024).
+   */
+  public static computeRestRecovery(params: {
+    kind: 'short' | 'long';
+    edition: '5e' | '5.5';
+    hpCurrent: number;
+    hpMax: number;
+    hitDiceCurrent: number;
+    hitDiceTotal: number;
+    resources: readonly CharacterResourceEntry[];
+    spellSlots: readonly CharacterSpellSlotEntry[];
+  }): {
+    hpCurrent: number;
+    hpTemp: number;
+    hitDiceCurrent: number;
+    deathSavesSuccess: number;
+    deathSavesFail: number;
+    resources: CharacterResourceEntry[];
+    spellSlots: CharacterSpellSlotEntry[];
+  } {
+    if (params.kind === 'short') {
+      return {
+        hpCurrent: params.hpCurrent,
+        hpTemp: 0,
+        hitDiceCurrent: params.hitDiceCurrent,
+        deathSavesSuccess: 0,
+        deathSavesFail: 0,
+        resources: params.resources.map((r) =>
+          r.recharge === 'short_rest' ? { ...r, current: r.max } : { ...r }
+        ),
+        spellSlots: params.spellSlots.map((s) => ({ ...s }))
+      };
+    }
+
+    // Descanso Longo:
+    // - 5e (2014): recupera metade do total de Dados de Vida (mín. 1)
+    // - 5.5 (2024): recupera TODOS os Dados de Vida
+    const recoveredDice =
+      params.edition === '5.5'
+        ? params.hitDiceTotal
+        : Math.min(
+            params.hitDiceTotal,
+            params.hitDiceCurrent + Math.max(1, Math.floor(params.hitDiceTotal / 2))
+          );
+
+    return {
+      hpCurrent: params.hpMax,
+      hpTemp: 0,
+      hitDiceCurrent: recoveredDice,
+      deathSavesSuccess: 0,
+      deathSavesFail: 0,
+      resources: params.resources.map((r) =>
+        r.recharge === 'short_rest' || r.recharge === 'long_rest'
+          ? { ...r, current: r.max }
+          : { ...r }
+      ),
+      spellSlots: params.spellSlots.map((s) => ({ ...s, current: s.max }))
+    };
   }
 }

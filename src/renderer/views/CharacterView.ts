@@ -1,9 +1,18 @@
 import type {
   AbilityKey,
+  CharacterAttackEntry,
   CharacterDTO,
+  CharacterDamageResistanceEntry,
+  CharacterGlobalDamageModEntry,
   CharacterInput,
+  CharacterQuestEntry,
+  CharacterRelationshipEntry,
+  CharacterResourceEntry,
   CharacterSaveEntry,
   CharacterSkillEntry,
+  CharacterSpellEntry,
+  CharacterSpellSlotEntry,
+  CharacterTitleEntry,
   CharacterType,
   CharacterVisibility,
   DndApiSearchResult,
@@ -79,6 +88,8 @@ export class CharacterView {
   private activeQuickTab: SheetQuickTab = 'sheet';
   private hpAdjustAmount = 1;
   private hpAdjustTarget: 'auto' | 'hp' | 'temp' = 'auto';
+  private editingAttackId: string | null = null;
+  private spellSearchResults: DndApiSearchResult[] = [];
   private lastState: CharacterViewState | null = null;
 
   constructor(
@@ -317,6 +328,11 @@ export class CharacterView {
       gallery: char.gallery ?? [],
       relationships: char.relationships ?? [],
       visibility: char.visibility ?? 'shared_players',
+      coins: char.coins ?? { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 },
+      carryMultiplier: char.carryMultiplier ?? 1,
+      spells: char.spells ?? [],
+      spellSlots: char.spellSlots ?? [],
+      spellcastingAbility: char.spellcastingAbility ?? '',
       ...overrides
     };
   }
@@ -518,6 +534,42 @@ export class CharacterView {
 
     const actions = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-1 justify-content-end' });
     if (canModify) {
+      if (char.level < 20) {
+        const expectedLevel = DomHelper.getLevelFromXp(char.xp);
+        const ready = expectedLevel > char.level;
+        const lvlBtn = DomHelper.createElement('button', {
+          className: `btn btn-sm ${ready ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+          attrs: {
+            type: 'button',
+            title: ready
+              ? `XP suficiente para avançar ao nível ${expectedLevel}!`
+              : 'Avançar manualmente 1 nível'
+          },
+          children: [DomHelper.icon('bi-arrow-up-circle', 'me-1'), ready ? `Nv ${char.level + 1}!` : 'Level Up']
+        });
+        lvlBtn.addEventListener('click', () => {
+          const nextLevel = Math.min(20, char.level + 1);
+          const conMod = DomHelper.getAbilityModifier(char.constitution);
+          const dieSides = Number((char.hitDieType || 'd8').replace(/\D/g, '')) || 8;
+          const avgGain = Math.max(1, Math.floor(dieSides / 2) + 1 + conMod);
+          if (!window.confirm(`Subir "${char.name}" para o Nível ${nextLevel}? (+${avgGain} PV máx sugerido)`)) {
+            return;
+          }
+          void this.patchCharacter(
+            char,
+            {
+              level: nextLevel,
+              hpMax: char.hpMax + avgGain,
+              hpCurrent: char.hpCurrent + avgGain,
+              hitDiceTotal: Math.max(nextLevel, (char.hitDiceTotal ?? char.level) + 1),
+              hitDiceCurrent: Math.max(nextLevel, (char.hitDiceCurrent ?? char.level) + 1)
+            },
+            `${char.name} subiu para o Nível ${nextLevel}! (+${avgGain} PV máx)`
+          );
+        });
+        actions.appendChild(lvlBtn);
+      }
+
       const editBtn = DomHelper.createElement('button', {
         className: 'btn btn-vtt-gold-outline btn-sm',
         attrs: { type: 'button', title: 'Editar dados completos' },
@@ -1205,26 +1257,377 @@ export class CharacterView {
     vitalityRow.append(hitDiceCol, deathCol);
     col.appendChild(vitalityRow);
 
-    // Bloco preparado para Sprint 4 (Ataques & Conjuração)
-    const attacksBox = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
-    attacksBox.appendChild(
-      DomHelper.createElement('div', {
-        className: 'vtt-sheet-box-title',
-        children: [
-          'Ataques & Conjuração',
-          DomHelper.createElement('span', { className: 'vtt-badge vtt-badge-neutral', text: 'Sprint 4' })
-        ]
-      })
-    );
-    attacksBox.appendChild(
-      DomHelper.createElement('div', {
-        className: 'xsmall vtt-muted',
-        text: 'Lista compacta configurável (engrenagem), modificador global de dano e descansos curto/longo serão ativados na Sprint 4.'
-      })
-    );
-    col.appendChild(attacksBox);
+    // Ataques & Conjuração + Modificador Global de Dano (Sprint 4)
+    col.appendChild(this.buildAttacksSection(char, canModify));
+    col.appendChild(this.buildGlobalDamageModsBox(char, canModify));
 
     return col;
+  }
+
+  private getAttackBonus(char: CharacterDTO, atk: CharacterAttackEntry): number {
+    const abMod = DomHelper.getAbilityModifier(this.getAbilityScore(char, atk.ability));
+    const prof = atk.proficient ? DomHelper.getProficiencyBonus(char.level) : 0;
+    return abMod + prof + (atk.magicBonus ?? 0);
+  }
+
+  private buildAttacksSection(char: CharacterDTO, canModify: boolean): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    const attacks = char.attacksSpells ?? [];
+
+    const addBtn = canModify
+      ? this.smallActionBtn('+ Ataque', 'Adicionar ataque/conjuração', () => {
+          const id = `atk-${Date.now().toString(36)}`;
+          const newAtk: CharacterAttackEntry = {
+            id,
+            name: 'Novo Ataque',
+            ability: 'strength',
+            proficient: true,
+            range: '1,5 m',
+            magicBonus: 0,
+            critRange: 20,
+            damageDice: '1d8',
+            damageType: 'Cortante',
+            critDamage: '',
+            saveAbility: '',
+            saveDc: null,
+            saveEffect: '',
+            weaponMastery: '',
+            description: ''
+          };
+          this.editingAttackId = id;
+          void this.patchCharacter(char, { attacksSpells: [...attacks, newAtk] });
+        })
+      : null;
+
+    box.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-sheet-box-title',
+        children: ['Ataques & Conjuração', addBtn]
+      })
+    );
+
+    if (attacks.length === 0) {
+      box.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted fst-italic',
+          text: 'Nenhum ataque cadastrado. Clique em "+ Ataque" para adicionar armas ou truques.'
+        })
+      );
+      return box;
+    }
+
+    const activeMods = (char.globalDamageModifiers ?? []).filter((m) => m.active && m.formula.trim());
+    const globalModSuffix = activeMods.map((m) => `+${m.formula.trim()}`).join('');
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-1' });
+    for (const atk of attacks) {
+      const toHit = this.getAttackBonus(char, atk);
+      const abMod = DomHelper.getAbilityModifier(this.getAbilityScore(char, atk.ability));
+      const dmgFlat = abMod + (atk.magicBonus ?? 0);
+      const dmgExpr = `${atk.damageDice}${dmgFlat !== 0 ? (dmgFlat > 0 ? `+${dmgFlat}` : `${dmgFlat}`) : ''}${globalModSuffix}`;
+
+      const row = DomHelper.createElement('div', { className: 'vtt-subcard p-2' });
+      const top = DomHelper.createElement('div', {
+        className: 'd-flex flex-wrap align-items-center justify-content-between gap-2'
+      });
+
+      const atkBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall text-start flex-grow-1',
+        attrs: { type: 'button', title: 'Rolar ataque (d20)' },
+        children: [
+          DomHelper.createElement('strong', { className: 'text-light me-2', text: atk.name }),
+          DomHelper.createElement('span', {
+            className: 'text-gold fw-bold me-2',
+            text: toHit >= 0 ? `+${toHit}` : `${toHit}`
+          }),
+          DomHelper.createElement('span', {
+            className: 'vtt-muted',
+            text: `${dmgExpr} ${atk.damageType}`
+          })
+        ]
+      });
+      atkBtn.addEventListener('click', () => {
+        const hitRoll = this.triggerSheetRoll(char, `Atq: ${atk.name}`, toHit);
+        const critThreshold = atk.critRange ?? 20;
+        const isCrit = (hitRoll.chosenRoll ?? hitRoll.rolls[0] ?? 0) >= critThreshold;
+        try {
+          const dmgRoll = DomHelper.rollFormula(
+            isCrit && atk.critDamage?.trim() ? atk.critDamage.trim() : dmgExpr,
+            `${char.name} • Dano ${atk.name}`,
+            { isCritical: isCrit, visibility: char.rollVisibility ?? 'public' }
+          );
+          this.onRoll?.(dmgRoll);
+          DomHelper.showToast(
+            `${isCrit ? 'CRÍTICO! ' : ''}Dano (${atk.name}): ${dmgRoll.total} [${dmgRoll.rolls.join(', ')}] ${atk.damageType}`,
+            isCrit ? 'warning' : 'info'
+          );
+        } catch (err) {
+          DomHelper.showToast(err instanceof Error ? err.message : 'Fórmula de dano inválida.', 'danger');
+        }
+      });
+
+      const ctrlBtns = DomHelper.createElement('div', { className: 'd-flex gap-1' });
+      const dmgBtn = this.smallActionBtn('Dano', 'Rolar dano', () => {
+        try {
+          const dmgRoll = DomHelper.rollFormula(dmgExpr, `${char.name} • Dano ${atk.name}`, {
+            visibility: char.rollVisibility ?? 'public'
+          });
+          this.onRoll?.(dmgRoll);
+          DomHelper.showToast(`Dano ${atk.name}: ${dmgRoll.total} (${atk.damageType})`, 'info');
+        } catch (err) {
+          DomHelper.showToast(err instanceof Error ? err.message : 'Fórmula inválida.', 'danger');
+        }
+      });
+      const critBtn = this.smallActionBtn('Crit', 'Rolar dano crítico (dobra só dados)', () => {
+        try {
+          const dmgRoll = DomHelper.rollFormula(
+            atk.critDamage?.trim() ? atk.critDamage.trim() : dmgExpr,
+            `${char.name} • Crit ${atk.name}`,
+            { isCritical: true, visibility: char.rollVisibility ?? 'public' }
+          );
+          this.onRoll?.(dmgRoll);
+          DomHelper.showToast(`CRÍTICO ${atk.name}: ${dmgRoll.total} (${atk.damageType})`, 'warning');
+        } catch (err) {
+          DomHelper.showToast(err instanceof Error ? err.message : 'Fórmula inválida.', 'danger');
+        }
+      });
+      ctrlBtns.append(dmgBtn, critBtn);
+
+      if (canModify) {
+        const gearBtn = DomHelper.createElement('button', {
+          className: `btn btn-sm py-0 px-2 xsmall ${this.editingAttackId === atk.id ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+          attrs: { type: 'button', title: 'Configurar ataque' },
+          children: [DomHelper.icon('bi-gear-fill')]
+        });
+        gearBtn.addEventListener('click', () => {
+          this.editingAttackId = this.editingAttackId === atk.id ? null : atk.id;
+          if (this.lastState) void this.render(this.lastState);
+        });
+        ctrlBtns.appendChild(gearBtn);
+      }
+
+      top.append(atkBtn, ctrlBtns);
+      row.appendChild(top);
+
+      if (atk.weaponMastery || atk.range || atk.saveDc) {
+        const metaParts: string[] = [];
+        if (atk.range) metaParts.push(`Alcance: ${atk.range}`);
+        if (atk.weaponMastery) metaParts.push(`Mastery: ${atk.weaponMastery}`);
+        if (atk.saveAbility && atk.saveDc) metaParts.push(`Save ${atk.saveAbility.toUpperCase()} CD ${atk.saveDc}`);
+        row.appendChild(
+          DomHelper.createElement('div', { className: 'xsmall vtt-muted mt-1', text: metaParts.join(' • ') })
+        );
+      }
+
+      if (canModify && this.editingAttackId === atk.id) {
+        row.appendChild(this.buildAttackEditor(char, atk, attacks));
+      }
+      list.appendChild(row);
+    }
+
+    box.appendChild(list);
+    return box;
+  }
+
+  private buildAttackEditor(
+    char: CharacterDTO,
+    atk: CharacterAttackEntry,
+    attacks: CharacterAttackEntry[]
+  ): HTMLElement {
+    const form = DomHelper.createElement('form', {
+      className: 'row g-1 mt-2 pt-2 border-top border-secondary-subtle'
+    });
+    const nameIn = this.textInput(atk.name, 'Nome');
+    const abSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    for (const ab of SHEET_ABILITIES) {
+      const o = DomHelper.createElement('option', { text: ab.shortLabel, attrs: { value: ab.key } });
+      if (atk.ability === ab.key) o.selected = true;
+      abSel.appendChild(o);
+    }
+    const profChk = DomHelper.createElement('input', {
+      className: 'form-check-input',
+      attrs: { type: 'checkbox' }
+    });
+    profChk.checked = atk.proficient;
+    const rangeIn = this.textInput(atk.range ?? '', '1,5 m / 9 m');
+    rangeIn.required = false;
+    const magicIn = this.numInput(atk.magicBonus ?? 0, -10, 20);
+    const critRangeIn = this.numInput(atk.critRange ?? 20, 15, 20);
+    const dmgDiceIn = this.textInput(atk.damageDice, '1d8');
+    const dmgTypeIn = this.textInput(atk.damageType, 'Cortante');
+    const critDmgIn = this.textInput(atk.critDamage ?? '', 'Opcional');
+    critDmgIn.required = false;
+    const masteryIn = this.textInput(atk.weaponMastery ?? '', 'Ex.: Cleave, Topple');
+    masteryIn.required = false;
+    const saveAbSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    saveAbSel.appendChild(DomHelper.createElement('option', { text: 'Sem Save', attrs: { value: '' } }));
+    for (const ab of SHEET_ABILITIES) {
+      const o = DomHelper.createElement('option', { text: ab.shortLabel, attrs: { value: ab.key } });
+      if (atk.saveAbility === ab.key) o.selected = true;
+      saveAbSel.appendChild(o);
+    }
+    const saveDcIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'number', min: '0', max: '40', placeholder: 'CD' }
+    });
+    saveDcIn.value = atk.saveDc ? String(atk.saveDc) : '';
+    const saveEffIn = this.textInput(atk.saveEffect ?? '', 'Efeito do teste');
+    saveEffIn.required = false;
+    const descIn = this.textInput(atk.description ?? '', 'Descrição curta');
+    descIn.required = false;
+
+    const profWrap = DomHelper.createElement('label', {
+      className: 'form-check xsmall d-flex align-items-center gap-1 mt-3',
+      children: [profChk, 'Proficiente']
+    });
+
+    form.append(
+      this.field('Nome', nameIn, 'col-6 col-md-4'),
+      this.field('Atrib.', abSel, 'col-3 col-md-2'),
+      this.field('Bôn. Mág.', magicIn, 'col-3 col-md-2'),
+      this.field('Crítico ≥', critRangeIn, 'col-4 col-md-2'),
+      DomHelper.createElement('div', { className: 'col-8 col-md-2', children: [profWrap] }),
+      this.field('Dano', dmgDiceIn, 'col-4 col-md-3'),
+      this.field('Tipo Dano', dmgTypeIn, 'col-4 col-md-3'),
+      this.field('Alcance', rangeIn, 'col-4 col-md-3'),
+      this.field('Mastery (5.5)', masteryIn, 'col-12 col-md-3'),
+      this.field('Save Atrib.', saveAbSel, 'col-4 col-md-3'),
+      this.field('Save CD', saveDcIn, 'col-4 col-md-2'),
+      this.field('Efeito Save', saveEffIn, 'col-4 col-md-4'),
+      this.field('Dano Crit.', critDmgIn, 'col-6 col-md-3'),
+      this.field('Descrição', descIn, 'col-6 col-md-12')
+    );
+
+    const footer = DomHelper.createElement('div', { className: 'col-12 d-flex justify-content-between mt-2' });
+    const saveBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm py-0 px-2 xsmall',
+      attrs: { type: 'submit' },
+      text: 'Salvar Ataque'
+    });
+    const delBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-danger-outline btn-sm py-0 px-2 xsmall',
+      attrs: { type: 'button' },
+      text: 'Excluir'
+    });
+    delBtn.addEventListener('click', () => {
+      this.editingAttackId = null;
+      void this.patchCharacter(char, { attacksSpells: attacks.filter((x) => x.id !== atk.id) });
+    });
+    footer.append(saveBtn, delBtn);
+    form.appendChild(footer);
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const updated: CharacterAttackEntry = {
+        ...atk,
+        name: nameIn.value.trim() || 'Ataque',
+        ability: abSel.value as AbilityKey,
+        proficient: profChk.checked,
+        range: rangeIn.value.trim(),
+        magicBonus: Number(magicIn.value) || 0,
+        critRange: Number(critRangeIn.value) || 20,
+        damageDice: dmgDiceIn.value.trim() || '1d4',
+        damageType: dmgTypeIn.value.trim() || 'Contundente',
+        critDamage: critDmgIn.value.trim(),
+        weaponMastery: masteryIn.value.trim(),
+        saveAbility: saveAbSel.value as AbilityKey | '',
+        saveDc: saveDcIn.value ? Number(saveDcIn.value) : null,
+        saveEffect: saveEffIn.value.trim(),
+        description: descIn.value.trim()
+      };
+      this.editingAttackId = null;
+      void this.patchCharacter(
+        char,
+        { attacksSpells: attacks.map((x) => (x.id === atk.id ? updated : x)) },
+        'Ataque atualizado!'
+      );
+    });
+    return form;
+  }
+
+  private buildGlobalDamageModsBox(char: CharacterDTO, canModify: boolean): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    const mods = char.globalDamageModifiers ?? [];
+    box.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-sheet-box-title',
+        text: 'Modificador Global de Dano'
+      })
+    );
+
+    if (mods.length > 0) {
+      const list = DomHelper.createElement('div', { className: 'vstack gap-1 mb-2' });
+      for (const mod of mods) {
+        const chk = DomHelper.createElement('input', {
+          className: 'form-check-input',
+          attrs: { type: 'checkbox' }
+        });
+        chk.checked = mod.active;
+        chk.disabled = !canModify;
+        chk.addEventListener('change', () => {
+          const next = mods.map((m) => (m.id === mod.id ? { ...m, active: chk.checked } : m));
+          void this.patchCharacter(char, { globalDamageModifiers: next });
+        });
+
+        const row = DomHelper.createElement('div', {
+          className: 'd-flex align-items-center justify-content-between gap-2 xsmall',
+          children: [
+            DomHelper.createElement('label', {
+              className: 'form-check d-flex align-items-center gap-2 mb-0',
+              children: [chk, `${mod.name} (+${mod.formula}${mod.damageType ? ` ${mod.damageType}` : ''})`]
+            }),
+            canModify
+              ? this.smallActionBtn('×', 'Remover modificador', () => {
+                  void this.patchCharacter(char, {
+                    globalDamageModifiers: mods.filter((m) => m.id !== mod.id)
+                  });
+                })
+              : null
+          ]
+        });
+        list.appendChild(row);
+      }
+      box.appendChild(list);
+    } else {
+      box.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted fst-italic mb-2',
+          text: 'Ex.: Fúria (+2), Smite (+2d8 radiante), Marca do Caçador (+1d6).'
+        })
+      );
+    }
+
+    if (canModify) {
+      const form = DomHelper.createElement('form', { className: 'd-flex flex-wrap gap-1' });
+      const nameIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'text', placeholder: 'Nome (ex.: Fúria)', required: 'true' }
+      });
+      nameIn.style.flex = '1 1 110px';
+      const formulaIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'text', placeholder: 'Fórmula (ex.: 1d6)', required: 'true' }
+      });
+      formulaIn.style.flex = '0 1 90px';
+      const addBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm',
+        attrs: { type: 'submit' },
+        text: '+'
+      });
+      form.append(nameIn, formulaIn, addBtn);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const entry: CharacterGlobalDamageModEntry = {
+          id: `gdm-${Date.now().toString(36)}`,
+          name: nameIn.value.trim(),
+          formula: formulaIn.value.trim(),
+          active: true
+        };
+        void this.patchCharacter(char, { globalDamageModifiers: [...mods, entry] });
+      });
+      box.appendChild(form);
+    }
+    return box;
   }
 
   private buildRightColumn(char: CharacterDTO, canModify: boolean): HTMLElement {
@@ -1266,22 +1669,249 @@ export class CharacterView {
       col.appendChild(box);
     }
 
-    const rdBox = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
-    rdBox.appendChild(
-      DomHelper.createElement('div', {
-        className: 'vtt-sheet-box-title',
-        text: 'Anotações & RD'
-      })
-    );
-    rdBox.appendChild(
-      DomHelper.createElement('div', {
-        className: 'xsmall rpg-pre vtt-muted',
-        text: char.notes || 'Sem anotações adicionais.'
-      })
-    );
+    const rdBox = this.buildDamageResistancesBox(char, canModify);
     col.appendChild(rdBox);
+    col.appendChild(this.buildResourcesAndRestBox(char, canModify));
 
     return col;
+  }
+
+  private buildDamageResistancesBox(char: CharacterDTO, canModify: boolean): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    const list = char.damageResistances ?? [];
+    box.appendChild(
+      DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: 'RD & Resistências' })
+    );
+
+    if (list.length > 0) {
+      const wrap = DomHelper.createElement('div', { className: 'vstack gap-1 mb-2' });
+      for (const r of list) {
+        const chk = DomHelper.createElement('input', {
+          className: 'form-check-input',
+          attrs: { type: 'checkbox' }
+        });
+        chk.checked = r.active;
+        chk.disabled = !canModify;
+        chk.addEventListener('change', () => {
+          void this.patchCharacter(char, {
+            damageResistances: list.map((x) => (x.id === r.id ? { ...x, active: chk.checked } : x))
+          });
+        });
+        const labelMap: Record<CharacterDamageResistanceEntry['kind'], string> = {
+          resistance: 'Resist.',
+          immunity: 'Imune',
+          vulnerability: 'Vuln.',
+          reduction: `RD ${r.value ?? 0}`
+        };
+        wrap.appendChild(
+          DomHelper.createElement('div', {
+            className: 'd-flex align-items-center justify-content-between gap-1 xsmall',
+            children: [
+              DomHelper.createElement('label', {
+                className: 'form-check d-flex align-items-center gap-2 mb-0',
+                children: [chk, `${labelMap[r.kind]}: ${r.damageType}`]
+              }),
+              canModify
+                ? this.smallActionBtn('×', 'Remover', () => {
+                    void this.patchCharacter(char, {
+                      damageResistances: list.filter((x) => x.id !== r.id)
+                    });
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      box.appendChild(wrap);
+    }
+
+    if (canModify) {
+      const form = DomHelper.createElement('form', { className: 'd-flex flex-wrap gap-1' });
+      const typeIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'text', placeholder: 'Ex.: Fogo', required: 'true' }
+      });
+      typeIn.style.flex = '1 1 80px';
+      const kindSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+      kindSel.style.flex = '0 1 92px';
+      for (const [val, label] of [
+        ['resistance', 'Resist.'],
+        ['immunity', 'Imune'],
+        ['vulnerability', 'Vuln.'],
+        ['reduction', 'RD']
+      ] as const) {
+        kindSel.appendChild(DomHelper.createElement('option', { text: label, attrs: { value: val } }));
+      }
+      const addBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm',
+        attrs: { type: 'submit' },
+        text: '+'
+      });
+      form.append(typeIn, kindSel, addBtn);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const entry: CharacterDamageResistanceEntry = {
+          id: `rd-${Date.now().toString(36)}`,
+          damageType: typeIn.value.trim(),
+          kind: kindSel.value as CharacterDamageResistanceEntry['kind'],
+          value: kindSel.value === 'reduction' ? 5 : undefined,
+          active: true
+        };
+        void this.patchCharacter(char, { damageResistances: [...list, entry] });
+      });
+      box.appendChild(form);
+    }
+    return box;
+  }
+
+  private buildResourcesAndRestBox(char: CharacterDTO, canModify: boolean): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    const resources = char.featuresResources ?? [];
+    box.appendChild(
+      DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: 'Recursos & Descansos' })
+    );
+
+    if (canModify) {
+      const restRow = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-1 mb-2' });
+      const shortBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline btn-sm xsmall flex-grow-1',
+        attrs: { type: 'button' },
+        text: 'Descanso Curto'
+      });
+      shortBtn.addEventListener('click', () => {
+        const nextResources = resources.map((r) =>
+          r.recharge === 'short_rest' ? { ...r, current: r.max } : r
+        );
+        void this.patchCharacter(
+          char,
+          { hpTemp: 0, featuresResources: nextResources },
+          'Descanso Curto aplicado (recursos de descanso curto restaurados)!'
+        );
+      });
+
+      const is55 = (this.lastState?.activeCampaignSystemLabel ?? '').includes('5.5');
+      const longBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm xsmall flex-grow-1',
+        attrs: { type: 'button', title: is55 ? 'Regra 5.5: recupera todos os Dados de Vida' : 'Regra 5e: recupera metade dos Dados de Vida' },
+        text: `Descanso Longo (${is55 ? '5.5' : '5e'})`
+      });
+      longBtn.addEventListener('click', () => {
+        const hdTotal = Math.max(1, char.hitDiceTotal ?? char.level);
+        const hdCurrent = char.hitDiceCurrent ?? hdTotal;
+        const nextHd = is55 ? hdTotal : Math.min(hdTotal, hdCurrent + Math.max(1, Math.floor(hdTotal / 2)));
+        const nextResources = resources.map((r) =>
+          r.recharge === 'short_rest' || r.recharge === 'long_rest' ? { ...r, current: r.max } : r
+        );
+        const nextSlots = (char.spellSlots ?? []).map((s) => ({ ...s, current: s.max }));
+        void this.patchCharacter(
+          char,
+          {
+            hpCurrent: char.hpMax,
+            hpTemp: 0,
+            hitDiceCurrent: nextHd,
+            deathSavesSuccess: 0,
+            deathSavesFail: 0,
+            featuresResources: nextResources,
+            spellSlots: nextSlots
+          },
+          `Descanso Longo (${is55 ? '5.5' : '5e'}) aplicado! PV, recursos e espaços restaurados.`
+        );
+      });
+
+      restRow.append(shortBtn, longBtn);
+      box.appendChild(restRow);
+    }
+
+    if (resources.length > 0) {
+      const list = DomHelper.createElement('div', { className: 'vstack gap-1 mb-2' });
+      for (const res of resources) {
+        list.appendChild(
+          DomHelper.createElement('div', {
+            className: 'vtt-subcard p-1 px-2 d-flex align-items-center justify-content-between gap-1 xsmall',
+            children: [
+              DomHelper.createElement('div', {
+                className: 'min-w-0',
+                children: [
+                  DomHelper.createElement('div', { className: 'fw-semibold text-truncate', text: res.name }),
+                  DomHelper.createElement('div', {
+                    className: 'vtt-muted',
+                    text: `${res.current}/${res.max} • ${res.recharge === 'short_rest' ? 'Curto' : res.recharge === 'long_rest' ? 'Longo' : 'Manual'}`
+                  })
+                ]
+              }),
+              canModify
+                ? DomHelper.createElement('div', {
+                    className: 'd-flex gap-1',
+                    children: [
+                      this.smallActionBtn('-', 'Usar 1', () => {
+                        void this.patchCharacter(char, {
+                          featuresResources: resources.map((r) =>
+                            r.id === res.id ? { ...r, current: Math.max(0, r.current - 1) } : r
+                          )
+                        });
+                      }),
+                      this.smallActionBtn('+', 'Recuperar 1', () => {
+                        void this.patchCharacter(char, {
+                          featuresResources: resources.map((r) =>
+                            r.id === res.id ? { ...r, current: Math.min(r.max, r.current + 1) } : r
+                          )
+                        });
+                      }),
+                      this.smallActionBtn('×', 'Remover', () => {
+                        void this.patchCharacter(char, {
+                          featuresResources: resources.filter((r) => r.id !== res.id)
+                        });
+                      })
+                    ]
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      box.appendChild(list);
+    }
+
+    if (canModify) {
+      const form = DomHelper.createElement('form', { className: 'row g-1' });
+      const nameIn = DomHelper.createElement('input', {
+        className: 'form-control form-control-sm',
+        attrs: { type: 'text', placeholder: 'Ex.: Fúria, Canalizar', required: 'true' }
+      });
+      const maxIn = this.numInput(1, 1, 99);
+      const recSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+      recSel.append(
+        DomHelper.createElement('option', { text: 'Curto', attrs: { value: 'short_rest' } }),
+        DomHelper.createElement('option', { text: 'Longo', attrs: { value: 'long_rest' } }),
+        DomHelper.createElement('option', { text: 'Manual', attrs: { value: 'manual' } })
+      );
+      const addBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm w-100',
+        attrs: { type: 'submit' },
+        text: '+'
+      });
+      form.append(
+        DomHelper.createElement('div', { className: 'col-12', children: [nameIn] }),
+        DomHelper.createElement('div', { className: 'col-4', children: [maxIn] }),
+        DomHelper.createElement('div', { className: 'col-5', children: [recSel] }),
+        DomHelper.createElement('div', { className: 'col-3', children: [addBtn] })
+      );
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const maxVal = Math.max(1, Number(maxIn.value) || 1);
+        const entry: CharacterResourceEntry = {
+          id: `res-${Date.now().toString(36)}`,
+          name: nameIn.value.trim(),
+          current: maxVal,
+          max: maxVal,
+          recharge: recSel.value as CharacterResourceEntry['recharge']
+        };
+        void this.patchCharacter(char, { featuresResources: [...resources, entry] });
+      });
+      box.appendChild(form);
+    }
+
+    return box;
   }
 
   private buildBioTabPanel(char: CharacterDTO, canModify: boolean): HTMLElement {
@@ -1313,12 +1943,213 @@ export class CharacterView {
   }
 
   private buildSpellsPlaceholderPanel(char: CharacterDTO): HTMLElement {
-    void char;
-    return DomHelper.createEmptyState(
-      'bi-stars',
-      'Grimório & Magias',
-      'A gestão completa de espaços de magia, preparação, concentração e importação do SRD offline será entregue na Sprint 4.'
+    const canModify = this.lastState ? this.canModifyCharacter(char, this.lastState) : false;
+    const wrap = DomHelper.createElement('div', { className: 'vstack gap-3' });
+    const profBonus = DomHelper.getProficiencyBonus(char.level);
+    const spellAbility = (char.spellcastingAbility || 'intelligence') as AbilityKey;
+    const spellMod = DomHelper.getAbilityModifier(this.getAbilityScore(char, spellAbility));
+    const spellDc = 8 + profBonus + spellMod;
+    const spellAtk = profBonus + spellMod;
+    const spells = char.spells ?? [];
+    const slots = char.spellSlots ?? [];
+
+    // Cabeçalho de conjuração
+    const topBox = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    const abSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    abSel.style.maxWidth = '140px';
+    for (const ab of SHEET_ABILITIES) {
+      const opt = DomHelper.createElement('option', { text: ab.label, attrs: { value: ab.key } });
+      if (spellAbility === ab.key) opt.selected = true;
+      abSel.appendChild(opt);
+    }
+    abSel.disabled = !canModify;
+    abSel.addEventListener('change', () => {
+      void this.patchCharacter(char, { spellcastingAbility: abSel.value as AbilityKey });
+    });
+
+    topBox.append(
+      DomHelper.createElement('div', {
+        className: 'd-flex flex-wrap align-items-center justify-content-between gap-2',
+        children: [
+          DomHelper.createElement('div', {
+            className: 'd-flex align-items-center gap-2',
+            children: [
+              DomHelper.createElement('span', { className: 'xsmall vtt-muted fw-semibold', text: 'Atributo:' }),
+              abSel
+            ]
+          }),
+          DomHelper.createElement('div', {
+            className: 'd-flex gap-2',
+            children: [
+              DomHelper.createElement('span', { className: 'vtt-badge vtt-badge-gold', text: `CD ${spellDc}` }),
+              DomHelper.createElement('span', {
+                className: 'vtt-badge vtt-badge-neutral',
+                text: `Ataque Mágico ${spellAtk >= 0 ? `+${spellAtk}` : spellAtk}`
+              })
+            ]
+          })
+        ]
+      })
     );
+
+    // Espaços de magia (1º–9º círculo)
+    const slotsGrid = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-2 mt-3' });
+    for (let lvl = 1; lvl <= 9; lvl++) {
+      const slot: CharacterSpellSlotEntry = slots.find((s) => s.level === lvl) ?? {
+        level: lvl,
+        current: 0,
+        max: 0
+      };
+      const slotCard = DomHelper.createElement('div', {
+        className: 'vtt-subcard px-2 py-1 text-center',
+        children: [
+          DomHelper.createElement('div', { className: 'xsmall text-gold fw-bold', text: `${lvl}º` }),
+          DomHelper.createElement('div', { className: 'small fw-semibold', text: `${slot.current}/${slot.max}` }),
+          canModify
+            ? DomHelper.createElement('div', {
+                className: 'd-flex gap-1 mt-1 justify-content-center',
+                children: [
+                  this.smallActionBtn('-', 'Gastar espaço', () => {
+                    if (slot.current <= 0) return;
+                    const next = [...slots.filter((s) => s.level !== lvl), { ...slot, current: slot.current - 1 }].sort((a, b) => a.level - b.level);
+                    void this.patchCharacter(char, { spellSlots: next });
+                  }),
+                  this.smallActionBtn('+', 'Adicionar/recuperar espaço', () => {
+                    const nextMax = slot.current >= slot.max ? slot.max + 1 : slot.max;
+                    const next = [...slots.filter((s) => s.level !== lvl), { level: lvl, current: slot.current + 1, max: Math.min(20, nextMax) }].sort((a, b) => a.level - b.level);
+                    void this.patchCharacter(char, { spellSlots: next });
+                  })
+                ]
+              })
+            : null
+        ]
+      });
+      slotsGrid.appendChild(slotCard);
+    }
+    topBox.appendChild(slotsGrid);
+    wrap.appendChild(topBox);
+
+    // Lista de magias + importação SRD offline
+    const listBox = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+    listBox.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-sheet-box-title',
+        text: `Grimório (${spells.length} magia(s))`
+      })
+    );
+
+    if (canModify) {
+      const apiRow = DomHelper.createElement('div', { className: 'input-group input-group-sm mb-2' });
+      const queryIn = DomHelper.createElement('input', {
+        className: 'form-control',
+        attrs: { type: 'text', placeholder: 'Buscar magia SRD D&D 5e (ex.: fireball, shield)...' }
+      });
+      const searchBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-outline',
+        attrs: { type: 'button' },
+        text: 'Buscar SRD'
+      });
+      apiRow.append(queryIn, searchBtn);
+
+      const resHost = DomHelper.createElement('div', { className: 'vstack gap-1 mb-2' });
+      const renderRes = (): void => {
+        DomHelper.clear(resHost);
+        for (const res of this.spellSearchResults.slice(0, 5)) {
+          const btn = DomHelper.createElement('button', {
+            className: 'btn btn-vtt-outline btn-sm text-start xsmall',
+            attrs: { type: 'button' },
+            text: `+ Importar: ${res.name} — ${res.summary}`
+          });
+          btn.addEventListener('click', () => {
+            const raw = res.rawDetails;
+            const entry: CharacterSpellEntry = {
+              id: `sp-${Date.now().toString(36)}`,
+              name: res.name,
+              level: typeof raw.level === 'number' ? raw.level : 0,
+              school: (raw.school as Record<string, unknown> | undefined)?.name as string | undefined,
+              castingTime: typeof raw.casting_time === 'string' ? raw.casting_time : '',
+              range: typeof raw.range === 'string' ? raw.range : '',
+              duration: typeof raw.duration === 'string' ? raw.duration : '',
+              concentration: Boolean(raw.concentration),
+              ritual: Boolean(raw.ritual),
+              prepared: true,
+              description: res.summary
+            };
+            this.spellSearchResults = [];
+            void this.patchCharacter(char, { spells: [...spells, entry] }, `Magia "${res.name}" importada!`);
+          });
+          resHost.appendChild(btn);
+        }
+      };
+      renderRes();
+
+      searchBtn.addEventListener('click', () => {
+        void (async () => {
+          try {
+            searchBtn.disabled = true;
+            this.spellSearchResults = await this.api.searchDnd('spells', queryIn.value);
+            renderRes();
+          } catch (err) {
+            DomHelper.showToast(err instanceof Error ? err.message : 'Erro ao buscar magias.', 'danger');
+          } finally {
+            searchBtn.disabled = false;
+          }
+        })();
+      });
+
+      listBox.append(apiRow, resHost);
+    }
+
+    if (spells.length === 0) {
+      listBox.appendChild(
+        DomHelper.createElement('div', { className: 'xsmall vtt-muted fst-italic', text: 'Nenhuma magia adicionada.' })
+      );
+    } else {
+      const sorted = [...spells].sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+      const rows = DomHelper.createElement('div', { className: 'vstack gap-1' });
+      for (const sp of sorted) {
+        rows.appendChild(
+          DomHelper.createElement('div', {
+            className: 'vtt-subcard p-2 d-flex flex-wrap justify-content-between align-items-center gap-2',
+            children: [
+              DomHelper.createElement('div', {
+                className: 'min-w-0',
+                children: [
+                  DomHelper.createElement('div', {
+                    className: 'small fw-semibold',
+                    text: `${sp.level === 0 ? 'Truque' : `${sp.level}º`} • ${sp.name}${sp.concentration ? ' [C]' : ''}${sp.ritual ? ' [R]' : ''}`
+                  }),
+                  DomHelper.createElement('div', {
+                    className: 'xsmall vtt-muted',
+                    text: [sp.school, sp.castingTime, sp.range, sp.duration].filter(Boolean).join(' • ') || sp.description || ''
+                  })
+                ]
+              }),
+              canModify
+                ? DomHelper.createElement('div', {
+                    className: 'd-flex gap-1',
+                    children: [
+                      this.smallActionBtn(sp.prepared ? 'Preparada' : 'Preparar', 'Alternar preparação', () => {
+                        void this.patchCharacter(char, {
+                          spells: spells.map((x) => (x.id === sp.id ? { ...x, prepared: !x.prepared } : x))
+                        });
+                      }),
+                      this.smallActionBtn('×', 'Remover magia', () => {
+                        void this.patchCharacter(char, {
+                          spells: spells.filter((x) => x.id !== sp.id)
+                        });
+                      })
+                    ]
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      listBox.appendChild(rows);
+    }
+    wrap.appendChild(listBox);
+    return wrap;
   }
 
   private buildSecondaryQuickPanel(char: CharacterDTO, canModify: boolean): HTMLElement {
@@ -1349,10 +2180,164 @@ export class CharacterView {
       }
       return box;
     }
+
+    if (this.activeQuickTab === 'quests') {
+      const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+      const quests = char.questsTasks ?? [];
+      box.appendChild(DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: 'Missões & Afazeres' }));
+      if (canModify) {
+        const form = DomHelper.createElement('form', { className: 'input-group input-group-sm mb-2' });
+        const titleIn = DomHelper.createElement('input', {
+          className: 'form-control',
+          attrs: { type: 'text', placeholder: 'Nova missão ou objetivo...', required: 'true' }
+        });
+        form.append(titleIn, DomHelper.createElement('button', { className: 'btn btn-vtt-gold-outline', attrs: { type: 'submit' }, text: '+' }));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const entry: CharacterQuestEntry = { id: `q-${Date.now().toString(36)}`, title: titleIn.value.trim(), status: 'active' };
+          void this.patchCharacter(char, { questsTasks: [...quests, entry] });
+        });
+        box.appendChild(form);
+      }
+      const list = DomHelper.createElement('div', { className: 'vstack gap-1' });
+      for (const q of quests) {
+        list.appendChild(
+          DomHelper.createElement('div', {
+            className: 'vtt-subcard p-2 d-flex justify-content-between align-items-center gap-2 xsmall',
+            children: [
+              DomHelper.createElement('span', { className: q.status === 'done' ? 'text-decoration-line-through vtt-muted' : '', text: q.title }),
+              canModify
+                ? DomHelper.createElement('div', {
+                    className: 'd-flex gap-1',
+                    children: [
+                      this.smallActionBtn(q.status === 'done' ? 'Reabrir' : 'Concluir', 'Alternar status', () => {
+                        void this.patchCharacter(char, {
+                          questsTasks: quests.map((x) => (x.id === q.id ? { ...x, status: x.status === 'done' ? 'active' : 'done' } : x))
+                        });
+                      }),
+                      this.smallActionBtn('×', 'Excluir', () => {
+                        void this.patchCharacter(char, { questsTasks: quests.filter((x) => x.id !== q.id) });
+                      })
+                    ]
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      box.appendChild(list.children.length > 0 ? list : DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: 'Nenhuma missão cadastrada.' }));
+      return box;
+    }
+
+    if (this.activeQuickTab === 'titles') {
+      const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+      const titles = char.titles ?? [];
+      box.appendChild(DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: 'Títulos & Honrarias' }));
+      if (canModify) {
+        const form = DomHelper.createElement('form', { className: 'input-group input-group-sm mb-2' });
+        const titleIn = DomHelper.createElement('input', {
+          className: 'form-control',
+          attrs: { type: 'text', placeholder: 'Ex.: Campeão de Phandalin', required: 'true' }
+        });
+        form.append(titleIn, DomHelper.createElement('button', { className: 'btn btn-vtt-gold-outline', attrs: { type: 'submit' }, text: '+' }));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const entry: CharacterTitleEntry = { id: `t-${Date.now().toString(36)}`, title: titleIn.value.trim() };
+          void this.patchCharacter(char, { titles: [...titles, entry] });
+        });
+        box.appendChild(form);
+      }
+      const tags = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-1' });
+      for (const t of titles) {
+        tags.appendChild(
+          DomHelper.createElement('span', {
+            className: 'vtt-badge vtt-badge-gold d-inline-flex align-items-center gap-1',
+            children: [
+              t.title,
+              canModify
+                ? this.smallActionBtn('×', 'Remover título', () => {
+                    void this.patchCharacter(char, { titles: titles.filter((x) => x.id !== t.id) });
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      box.appendChild(tags.children.length > 0 ? tags : DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: 'Nenhum título registrado.' }));
+      return box;
+    }
+
+    if (this.activeQuickTab === 'relationships') {
+      const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+      const rels = char.relationships ?? [];
+      box.appendChild(DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: 'Relacionamentos' }));
+      if (canModify) {
+        const form = DomHelper.createElement('form', { className: 'row g-1 mb-2' });
+        const targetIn = DomHelper.createElement('input', {
+          className: 'form-control form-control-sm',
+          attrs: { type: 'text', placeholder: 'NPC / PJ / Facção', required: 'true' }
+        });
+        const relIn = DomHelper.createElement('input', {
+          className: 'form-control form-control-sm',
+          attrs: { type: 'text', placeholder: 'Relação (Aliado, Rival...)', required: 'true' }
+        });
+        form.append(
+          DomHelper.createElement('div', { className: 'col-5', children: [targetIn] }),
+          DomHelper.createElement('div', { className: 'col-5', children: [relIn] }),
+          DomHelper.createElement('div', { className: 'col-2', children: [DomHelper.createElement('button', { className: 'btn btn-vtt-gold-outline btn-sm w-100', attrs: { type: 'submit' }, text: '+' })] })
+        );
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const entry: CharacterRelationshipEntry = { id: `rel-${Date.now().toString(36)}`, targetName: targetIn.value.trim(), relation: relIn.value.trim() };
+          void this.patchCharacter(char, { relationships: [...rels, entry] });
+        });
+        box.appendChild(form);
+      }
+      const list = DomHelper.createElement('div', { className: 'vstack gap-1' });
+      for (const rel of rels) {
+        list.appendChild(
+          DomHelper.createElement('div', {
+            className: 'vtt-subcard p-2 d-flex justify-content-between align-items-center xsmall',
+            children: [
+              DomHelper.createElement('span', { text: `${rel.targetName} — ${rel.relation}` }),
+              canModify
+                ? this.smallActionBtn('×', 'Remover', () => {
+                    void this.patchCharacter(char, { relationships: rels.filter((x) => x.id !== rel.id) });
+                  })
+                : null
+            ]
+          })
+        );
+      }
+      box.appendChild(list.children.length > 0 ? list : DomHelper.createElement('div', { className: 'xsmall vtt-muted', text: 'Nenhum relacionamento registrado.' }));
+      return box;
+    }
+
+    if (this.activeQuickTab === 'overview' || this.activeQuickTab === 'tech') {
+      const box = DomHelper.createElement('div', { className: 'vtt-sheet-box' });
+      box.appendChild(DomHelper.createElement('div', { className: 'vtt-sheet-box-title', text: info?.label ?? 'Resumo Técnico' }));
+      const items = [
+        `Nome: ${char.name} (${char.characterType === 'npc' ? 'NPC' : 'PJ'})`,
+        `Classe/Nível: ${char.characterClass} Nv ${char.level} • XP: ${char.xp}`,
+        `Raça/Sub-raça: ${char.raceSpecies || char.race}${char.subrace ? ` (${char.subrace})` : ''}`,
+        `CA: ${char.armorClass} • PV: ${char.hpCurrent}/${char.hpMax} (+${char.hpTemp ?? 0} temp)`,
+        `Percepção Passiva: ${this.getPassivePerception(char)} • Multiplicador de Carga: ${char.carryMultiplier ?? 1}×`,
+        `Ataques: ${(char.attacksSpells ?? []).length} • Magias: ${(char.spells ?? []).length} • Itens: ${(char.items ?? []).length}`
+      ];
+      for (const line of items) {
+        box.appendChild(DomHelper.createElement('div', { className: 'small py-1 border-bottom border-secondary-subtle', text: line }));
+      }
+      return box;
+    }
+
     return DomHelper.createEmptyState(
       info?.icon ?? 'bi-folder2-open',
       info?.label ?? 'Seção',
-      'Esta seção complementar da ficha já possui suporte no banco de dados e será habilitada com edição completa na Sprint 4.'
+      this.activeQuickTab === 'documents'
+        ? 'Handouts e documentos vinculados serão conectados ao Handout Studio na Sprint 9.'
+        : this.activeQuickTab === 'tokens'
+          ? 'Os tokens deste personagem são gerenciados diretamente na Mesa / VTT.'
+          : 'Galeria visual pronta para anexar imagens nas próximas evoluções do VTT.'
     );
   }
 

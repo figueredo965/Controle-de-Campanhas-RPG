@@ -154,7 +154,28 @@ class AppController {
       this.api,
       openCharacterInventory,
       refreshAll,
-      (roll) => this.quickInfoPanel.recordExternalRoll(roll)
+      (roll) => {
+        this.quickInfoPanel.recordExternalRoll(roll);
+        const latestSession = this.campaignSessions[0];
+        if (latestSession) {
+          void this.api
+            .appendSessionRoll(latestSession.id, {
+              label: roll.label || roll.formula,
+              formula: roll.formula,
+              total: roll.total,
+              rolls: roll.rolls,
+              chosenRoll: roll.chosenRoll,
+              visibility: roll.visibility ?? 'public',
+              rollMode: roll.rollMode,
+              isCritical: roll.isNatural20,
+              isFumble: roll.isNatural1,
+              timestamp: new Date().toISOString()
+            })
+            .catch(() => {
+              // Ignora silenciosamente se sessão/banco estiver indisponível offline
+            });
+        }
+      }
     );
     this.journalView = new JournalView(navigate);
     this.sessionView = new SessionView(this.api, refreshAll);

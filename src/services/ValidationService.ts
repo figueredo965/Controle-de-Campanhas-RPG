@@ -8,9 +8,12 @@ import {
   CampaignInput,
   CampaignStatus,
   CharacterClassEntry,
+  CharacterCoins,
   CharacterInput,
   CharacterSaveEntry,
   CharacterSkillEntry,
+  CharacterSpellEntry,
+  CharacterSpellSlotEntry,
   CharacterType,
   CharacterVisibility,
   EntityType,
@@ -20,6 +23,7 @@ import {
   PlayerInput,
   PluginManifestType,
   RegisterInput,
+  RollHistoryEntry,
   RollMode,
   RollVisibility,
   SessionInput,
@@ -647,8 +651,102 @@ export class ValidationService {
       }
       result.relationships = input.relationships;
     }
+    if (input.coins !== undefined) {
+      this.assertObject(input.coins, 'Moedas do personagem');
+      const coins: CharacterCoins = {
+        pp: this.validateIntRange(input.coins.pp ?? 0, 0, 9999999, 'Platina (PP)'),
+        gp: this.validateIntRange(input.coins.gp ?? 0, 0, 9999999, 'Ouro (GP)'),
+        ep: this.validateIntRange(input.coins.ep ?? 0, 0, 9999999, 'Electro (EP)'),
+        sp: this.validateIntRange(input.coins.sp ?? 0, 0, 9999999, 'Prata (SP)'),
+        cp: this.validateIntRange(input.coins.cp ?? 0, 0, 9999999, 'Cobre (CP)')
+      };
+      result.coins = coins;
+    }
+    if (input.carryMultiplier !== undefined) {
+      result.carryMultiplier = this.validateFloatRange(
+        input.carryMultiplier,
+        0.5,
+        8,
+        'Multiplicador de carga'
+      );
+    }
+    if (input.spells !== undefined) {
+      if (!Array.isArray(input.spells) || input.spells.length > 150) {
+        throw new ValidationError('Lista de magias inválida (máximo 150).');
+      }
+      result.spells = input.spells.map((s): CharacterSpellEntry => {
+        this.assertObject(s, 'Magia');
+        return {
+          id: this.sanitizeText(s.id, 60, 'ID da magia', false),
+          name: this.sanitizeText(s.name, 120, 'Nome da magia', false),
+          level: this.validateIntRange(s.level, 0, 9, 'Círculo da magia'),
+          school: this.sanitizeText(s.school ?? '', 60, 'Escola', true),
+          castingTime: this.sanitizeText(s.castingTime ?? '', 60, 'Tempo de conjuração', true),
+          range: this.sanitizeText(s.range ?? '', 60, 'Alcance', true),
+          duration: this.sanitizeText(s.duration ?? '', 60, 'Duração', true),
+          concentration: Boolean(s.concentration),
+          ritual: Boolean(s.ritual),
+          prepared: Boolean(s.prepared),
+          description: this.sanitizeText(s.description ?? '', 2000, 'Descrição da magia', true)
+        };
+      });
+    }
+    if (input.spellSlots !== undefined) {
+      if (!Array.isArray(input.spellSlots) || input.spellSlots.length > 9) {
+        throw new ValidationError('Lista de espaços de magia inválida.');
+      }
+      result.spellSlots = input.spellSlots.map((slot): CharacterSpellSlotEntry => {
+        this.assertObject(slot, 'Espaço de magia');
+        const max = this.validateIntRange(slot.max, 0, 20, 'Máximo de espaços');
+        const current = this.validateIntRange(slot.current, 0, max, 'Espaços atuais');
+        return {
+          level: this.validateIntRange(slot.level, 1, 9, 'Círculo'),
+          current,
+          max
+        };
+      });
+    }
+    if (input.spellcastingAbility !== undefined) {
+      if (input.spellcastingAbility === '') {
+        result.spellcastingAbility = '';
+      } else {
+        result.spellcastingAbility = this.validateEnum(
+          input.spellcastingAbility,
+          VALID_ABILITY_KEYS,
+          'Atributo de conjuração'
+        );
+      }
+    }
 
     return result;
+  }
+
+  public validateRollHistoryInput(
+    entry: Omit<RollHistoryEntry, 'id' | 'userId' | 'username'>
+  ): Omit<RollHistoryEntry, 'id' | 'userId' | 'username'> {
+    this.assertObject(entry, 'Registro de rolagem');
+    if (!Array.isArray(entry.rolls) || entry.rolls.length === 0 || entry.rolls.length > 100) {
+      throw new ValidationError('Dados da rolagem inválidos.');
+    }
+    return {
+      label: this.sanitizeText(entry.label, 120, 'Rótulo da rolagem', false),
+      formula: this.sanitizeText(entry.formula, 160, 'Fórmula', false),
+      total: this.validateIntRange(entry.total, -10000, 100000, 'Total'),
+      rolls: entry.rolls.map((r) => this.validateIntRange(r, 1, 1000, 'Face do dado')),
+      chosenRoll:
+        entry.chosenRoll === undefined
+          ? undefined
+          : this.validateIntRange(entry.chosenRoll, 1, 1000, 'Dado escolhido'),
+      visibility: this.validateEnum(entry.visibility, VALID_ROLL_VISIBILITIES, 'Visibilidade'),
+      rollMode:
+        entry.rollMode === undefined
+          ? undefined
+          : this.validateEnum(entry.rollMode, VALID_ROLL_MODES, 'Modo de rolagem'),
+      isCritical: Boolean(entry.isCritical),
+      isFumble: Boolean(entry.isFumble),
+      characterName: this.sanitizeText(entry.characterName ?? '', 120, 'Personagem', true),
+      timestamp: this.sanitizeText(entry.timestamp || new Date().toISOString(), 40, 'Horário', false)
+    };
   }
 
   public validateInventoryItemInput(input: InventoryItemInput): InventoryItemInput {
@@ -665,7 +763,12 @@ export class ValidationService {
       quantity: this.validateIntRange(input.quantity, 1, 99999, 'Quantidade'),
       weight: this.validateFloatRange(input.weight, 0, 99999, 'Peso'),
       category: this.sanitizeText(input.category, 60, 'Categoria', true),
-      description: this.sanitizeText(input.description, 1000, 'Descrição do item', true)
+      description: this.sanitizeText(input.description, 1000, 'Descrição do item', true),
+      equipped: Boolean(input.equipped),
+      armorAc:
+        input.armorAc === undefined || input.armorAc === null
+          ? null
+          : this.validateIntRange(input.armorAc, 0, 30, 'CA da armadura/escudo')
     };
   }
 

@@ -340,6 +340,87 @@ export class DomHelper {
     };
   }
 
+  /**
+   * Rolagem avançada no Renderer (`NdXkhY`, `4d6kh3`, `1d8+1d6+4`, crítico dobrando apenas os dados)
+   * com `crypto.getRandomValues`.
+   */
+  public static rollFormula(
+    expression: string,
+    label: string,
+    options: { isCritical?: boolean; visibility?: RollVisibility } = {}
+  ): DiceRollResult {
+    const isCritical = Boolean(options.isCritical);
+    const visibility: RollVisibility = options.visibility ?? 'public';
+    const rollDie = (sides: number): number => {
+      if (sides <= 1) return 1;
+      if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return (arr[0] % sides) + 1;
+      }
+      return Math.floor(Math.random() * sides) + 1;
+    };
+
+    const cleaned = expression.replace(/\s+/g, '');
+    if (!cleaned || !/^[+-]?[0-9dDkKhH+\-]+$/.test(cleaned)) {
+      throw new Error('Expressão de dados inválida. Ex.: 1d8+4, 4d6kh3, 1d8+1d6+3.');
+    }
+
+    const tokens = cleaned.match(/[+-]?[^+-]+/g) ?? [];
+    const allRolls: number[] = [];
+    let total = 0;
+    let flatBonus = 0;
+    let firstSides = 20;
+
+    for (const rawToken of tokens) {
+      const sign = rawToken.startsWith('-') ? -1 : 1;
+      const body = rawToken.replace(/^[+-]/, '');
+      const diceMatch = /^(\d*)d(\d+)(?:kh(\d+))?$/i.exec(body);
+      if (diceMatch) {
+        const baseCount = diceMatch[1] ? Math.max(1, Math.min(50, Number(diceMatch[1]))) : 1;
+        const count = isCritical ? Math.min(100, baseCount * 2) : baseCount;
+        const sides = Math.max(2, Math.min(1000, Number(diceMatch[2])));
+        if (allRolls.length === 0) firstSides = sides;
+        const keepHighest = diceMatch[3]
+          ? Math.max(1, Math.min(count, Number(diceMatch[3]) * (isCritical ? 2 : 1)))
+          : count;
+        const termRolls: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const v = rollDie(sides);
+          termRolls.push(v);
+          allRolls.push(v);
+        }
+        const sorted = [...termRolls].sort((a, b) => b - a);
+        const kept = keepHighest < termRolls.length ? sorted.slice(0, keepHighest) : termRolls;
+        total += kept.reduce((acc, n) => acc + n, 0) * sign;
+      } else if (/^\d+$/.test(body)) {
+        const val = Number(body) * sign;
+        flatBonus += val;
+        total += val;
+      } else {
+        throw new Error(`Termo inválido: ${rawToken}`);
+      }
+    }
+
+    return {
+      formula: `${label}: ${cleaned}${isCritical ? ' (CRIT)' : ''}`,
+      sides: firstSides,
+      count: allRolls.length,
+      modifier: flatBonus,
+      rolls: allRolls.length > 0 ? allRolls : [total],
+      total,
+      isNatural20: isCritical,
+      isNatural1: false,
+      timestamp: new Date().toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      }),
+      label,
+      visibility
+    };
+  }
+
   public static getInitials(name: string): string {
     const parts = name
       .trim()

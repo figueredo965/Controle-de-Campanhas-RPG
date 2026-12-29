@@ -28,6 +28,7 @@ import type {
   PlayerInput,
   PluginCatalogDTO,
   RegisterInput,
+  RollHistoryEntry,
   SessionDTO,
   SessionInput,
   SystemSchemaDTO,
@@ -173,6 +174,16 @@ export class ApiClient {
     return this.unwrap(await this.bridge.characters.addItem(input), 'Falha ao adicionar item.');
   }
 
+  public async updateInventoryItem(
+    itemId: number,
+    input: InventoryItemInput
+  ): Promise<InventoryItemDTO> {
+    return this.unwrap(
+      await this.bridge.characters.updateItem(itemId, input),
+      'Falha ao atualizar item.'
+    );
+  }
+
   public async deleteInventoryItem(itemId: number): Promise<void> {
     this.unwrap(await this.bridge.characters.deleteItem(itemId), 'Falha ao remover item.');
   }
@@ -195,6 +206,16 @@ export class ApiClient {
 
   public async deleteSession(id: number): Promise<void> {
     this.unwrap(await this.bridge.sessions.remove(id), 'Falha ao excluir sessão.');
+  }
+
+  public async appendSessionRoll(
+    sessionId: number,
+    entry: Omit<RollHistoryEntry, 'id' | 'userId' | 'username'>
+  ): Promise<RollHistoryEntry> {
+    return this.unwrap(
+      await this.bridge.sessions.appendRoll(sessionId, entry),
+      'Falha ao registrar rolagem na sessão.'
+    );
   }
 
   // Monsters & NPCs

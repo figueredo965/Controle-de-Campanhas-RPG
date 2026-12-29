@@ -1,8 +1,10 @@
 import { RowDataPacket } from 'mysql2/promise';
 import { DndRulesHelper } from '../shared/DndRulesHelper';
 import {
+  AbilityKey,
   CharacterAttackEntry,
   CharacterClassEntry,
+  CharacterCoins,
   CharacterCustomTabEntry,
   CharacterDTO,
   CharacterDamageResistanceEntry,
@@ -13,6 +15,8 @@ import {
   CharacterResourceEntry,
   CharacterSaveEntry,
   CharacterSkillEntry,
+  CharacterSpellEntry,
+  CharacterSpellSlotEntry,
   CharacterTitleEntry,
   CharacterType,
   CharacterVisibility,
@@ -82,6 +86,11 @@ interface CharacterRow extends RowDataPacket {
   gallery?: string | null;
   relationships?: string | null;
   visibility?: CharacterVisibility;
+  coins_json?: string | null;
+  carry_multiplier?: number | string;
+  spells_json?: string | null;
+  spell_slots_json?: string | null;
+  spellcasting_ability?: string | null;
   created_at: Date | string;
 }
 
@@ -93,6 +102,8 @@ interface CharacterItemRow extends RowDataPacket {
   weight: number | string;
   category: string;
   description: string;
+  equipped?: number | boolean;
+  armor_ac?: number | null;
 }
 
 export interface InventoryItemContext {
@@ -237,8 +248,32 @@ export class CharacterRepository extends BaseRepository {
       gallery: this.parseJsonArray<string>(row.gallery, []),
       relationships: this.parseJsonArray<CharacterRelationshipEntry>(row.relationships, []),
       visibility: row.visibility === 'private_gm' ? 'private_gm' : 'shared_players',
+      coins: this.parseCoins(row.coins_json),
+      carryMultiplier: Math.max(0.5, this.toNumber(row.carry_multiplier, 1)),
+      spells: this.parseJsonArray<CharacterSpellEntry>(row.spells_json, []),
+      spellSlots: this.parseJsonArray<CharacterSpellSlotEntry>(row.spell_slots_json, []),
+      spellcastingAbility: (row.spellcasting_ability || '') as AbilityKey | '',
       createdAt: this.toIsoString(row.created_at),
     };
+  }
+
+  private parseCoins(raw: string | null | undefined): CharacterCoins {
+    const empty: CharacterCoins = { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 };
+    if (!raw || typeof raw !== 'string') {
+      return empty;
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<CharacterCoins>;
+      return {
+        pp: Math.max(0, Math.floor(Number(parsed.pp) || 0)),
+        gp: Math.max(0, Math.floor(Number(parsed.gp) || 0)),
+        ep: Math.max(0, Math.floor(Number(parsed.ep) || 0)),
+        sp: Math.max(0, Math.floor(Number(parsed.sp) || 0)),
+        cp: Math.max(0, Math.floor(Number(parsed.cp) || 0)),
+      };
+    } catch {
+      return empty;
+    }
   }
 
   private mapItemRow(row: CharacterItemRow): InventoryItemDTO {
@@ -250,6 +285,8 @@ export class CharacterRepository extends BaseRepository {
       weight: this.toNumber(row.weight, 0),
       category: row.category,
       description: row.description,
+      equipped: Boolean(row.equipped),
+      armorAc: row.armor_ac === null || row.armor_ac === undefined ? null : this.toNumber(row.armor_ac, 0),
     };
   }
 
@@ -289,7 +326,7 @@ export class CharacterRepository extends BaseRepository {
     }
 
     const itemRows = await this.db.query<CharacterItemRow>(
-      `SELECT id, character_id, name, quantity, weight, category, description
+      `SELECT id, character_id, name, quantity, weight, category, description, equipped, armor_ac
        FROM character_items
        WHERE character_id = ?
        ORDER BY id ASC`,
@@ -361,6 +398,13 @@ export class CharacterRepository extends BaseRepository {
       JSON.stringify(input.gallery ?? []),
       JSON.stringify(input.relationships ?? []),
       input.visibility ?? 'shared_players',
+      JSON.stringify(input.coins ?? { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 }),
+      Number.isFinite(input.carryMultiplier) && (input.carryMultiplier ?? 0) > 0
+        ? input.carryMultiplier ?? 1
+        : 1,
+      JSON.stringify(input.spells ?? []),
+      JSON.stringify(input.spellSlots ?? []),
+      input.spellcastingAbility || null,
     ];
   }
 
@@ -381,11 +425,13 @@ export class CharacterRepository extends BaseRepository {
          global_damage_modifiers_json, features_resources_json,
          personality_traits, ideals, bonds, flaws,
          quests_tasks_json, custom_tabs_json, lore, titles_json,
-         gallery, relationships, visibility
+         gallery, relationships, visibility,
+         coins_json, carry_multiplier, spells_json, spell_slots_json, spellcasting_ability
        ) VALUES (
          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         ?, ?, ?, ?, ?
        )`,
       [
         input.campaignId,
@@ -473,7 +519,12 @@ export class CharacterRepository extends BaseRepository {
            titles_json = ?,
            gallery = ?,
            relationships = ?,
-           visibility = ?
+           visibility = ?,
+           coins_json = ?,
+           carry_multiplier = ?,
+           spells_json = ?,
+           spell_slots_json = ?,
+           spellcasting_ability = ?
        WHERE id = ?`,
       [
         input.campaignId,
@@ -528,8 +579,8 @@ export class CharacterRepository extends BaseRepository {
 
   public async addItem(input: InventoryItemInput): Promise<InventoryItemDTO> {
     const result = await this.db.execute(
-      `INSERT INTO character_items (character_id, name, quantity, weight, category, description)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO character_items (character_id, name, quantity, weight, category, description, equipped, armor_ac)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.characterId,
         input.name.trim(),
@@ -537,11 +588,13 @@ export class CharacterRepository extends BaseRepository {
         input.weight,
         input.category.trim() || 'Equipamento',
         input.description ?? '',
+        input.equipped ? 1 : 0,
+        input.armorAc ?? null,
       ]
     );
 
     const rows = await this.db.query<CharacterItemRow>(
-      `SELECT id, character_id, name, quantity, weight, category, description
+      `SELECT id, character_id, name, quantity, weight, category, description, equipped, armor_ac
        FROM character_items
        WHERE id = ?
        LIMIT 1`,
@@ -552,6 +605,43 @@ export class CharacterRepository extends BaseRepository {
       throw new Error('Falha ao recuperar item de inventário recém-criado.');
     }
     return this.mapItemRow(rows[0]);
+  }
+
+  public async updateItem(itemId: number, input: InventoryItemInput): Promise<InventoryItemDTO | null> {
+    const result = await this.db.execute(
+      `UPDATE character_items
+       SET name = ?,
+           quantity = ?,
+           weight = ?,
+           category = ?,
+           description = ?,
+           equipped = ?,
+           armor_ac = ?
+       WHERE id = ?`,
+      [
+        input.name.trim(),
+        input.quantity,
+        input.weight,
+        input.category.trim() || 'Equipamento',
+        input.description ?? '',
+        input.equipped ? 1 : 0,
+        input.armorAc ?? null,
+        itemId,
+      ]
+    );
+
+    if (result.affectedRows === 0) {
+      return null;
+    }
+
+    const rows = await this.db.query<CharacterItemRow>(
+      `SELECT id, character_id, name, quantity, weight, category, description, equipped, armor_ac
+       FROM character_items
+       WHERE id = ?
+       LIMIT 1`,
+      [itemId]
+    );
+    return rows.length > 0 ? this.mapItemRow(rows[0]) : null;
   }
 
   public async findItemContext(itemId: number): Promise<InventoryItemContext | null> {

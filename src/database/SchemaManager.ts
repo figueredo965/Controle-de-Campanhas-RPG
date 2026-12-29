@@ -190,6 +190,11 @@ export class SchemaManager {
           gallery LONGTEXT NULL,
           relationships LONGTEXT NULL,
           visibility ENUM('private_gm', 'shared_players') NOT NULL DEFAULT 'shared_players',
+          coins_json TEXT NULL,
+          carry_multiplier DECIMAL(4, 2) NOT NULL DEFAULT 1.00,
+          spells_json LONGTEXT NULL,
+          spell_slots_json TEXT NULL,
+          spellcasting_ability VARCHAR(20) NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           INDEX idx_characters_campaign_id (campaign_id),
@@ -214,6 +219,8 @@ export class SchemaManager {
           weight DECIMAL(8, 2) NOT NULL DEFAULT 0.00,
           category VARCHAR(80) NOT NULL DEFAULT 'Equipamento',
           description TEXT NOT NULL,
+          equipped TINYINT(1) NOT NULL DEFAULT 0,
+          armor_ac INT NULL,
           PRIMARY KEY (id),
           INDEX idx_character_items_character_id (character_id),
           CONSTRAINT fk_character_items_character
@@ -235,6 +242,7 @@ export class SchemaManager {
           xp_distributed INT UNSIGNED NOT NULL DEFAULT 0,
           next_session_date DATETIME NULL,
           reminder_sent BOOLEAN NOT NULL DEFAULT FALSE,
+          roll_history_json LONGTEXT NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           UNIQUE KEY uq_sessions_campaign_number (campaign_id, session_number),
@@ -416,6 +424,52 @@ export class SchemaManager {
     await this.ensureSessionsUniqueCampaignNumber();
     await this.ensureCampaignSystemIdColumn();
     await this.ensureCharacterExtendedColumns();
+    await this.ensureSprint4CharacterAndSessionColumns();
+  }
+
+  private async ensureSprint4CharacterAndSessionColumns(): Promise<void> {
+    const version = '005_character_coins_spells_and_session_rolls';
+
+    const ensureCols = async (
+      tableName: string,
+      defs: ReadonlyArray<[string, string]>
+    ): Promise<void> => {
+      const existingRows = await this.db.query<RowDataPacket>(
+        `SELECT COLUMN_NAME
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = ?`,
+        [tableName]
+      );
+      const existingSet = new Set(existingRows.map((row) => String(row.COLUMN_NAME).toLowerCase()));
+      for (const [colName, colDef] of defs) {
+        if (!existingSet.has(colName)) {
+          await this.db.executeDDL(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`);
+        }
+      }
+    };
+
+    await ensureCols('characters', [
+      ['coins_json', 'TEXT NULL'],
+      ['carry_multiplier', 'DECIMAL(4, 2) NOT NULL DEFAULT 1.00'],
+      ['spells_json', 'LONGTEXT NULL'],
+      ['spell_slots_json', 'TEXT NULL'],
+      ['spellcasting_ability', 'VARCHAR(20) NULL']
+    ]);
+
+    await ensureCols('character_items', [
+      ['equipped', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      ['armor_ac', 'INT NULL']
+    ]);
+
+    await ensureCols('sessions', [['roll_history_json', 'LONGTEXT NULL']]);
+
+    if (!(await this.hasMigration(version))) {
+      await this.recordMigration(
+        version,
+        'Adiciona moedas, carga, magias em characters, equipped em character_items e roll_history_json em sessions (Sprint 4)'
+      );
+    }
   }
 
   private async ensureCharacterExtendedColumns(): Promise<void> {

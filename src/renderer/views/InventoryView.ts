@@ -144,9 +144,14 @@ export class InventoryView {
   ): HTMLElement {
     const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4 mb-4' });
     const items = char.items ?? [];
-    const totalWeight = items.reduce((acc, item) => acc + item.weight * item.quantity, 0);
+    const itemsWeight = items.reduce((acc, item) => acc + item.weight * item.quantity, 0);
+    const coins = char.coins ?? { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 };
+    const totalCoinsCount = coins.pp + coins.gp + coins.ep + coins.sp + coins.cp;
+    const coinsWeight = Number((totalCoinsCount / 50).toFixed(2));
+    const totalWeight = itemsWeight + coinsWeight;
     const totalQuantity = items.reduce((acc, item) => acc + item.quantity, 0);
-    const maxCapacity = Math.max(15, char.strength * 15);
+    const carryMult = Math.max(0.5, char.carryMultiplier ?? 1);
+    const maxCapacity = Math.max(15, Number((char.strength * 15 * carryMult).toFixed(2)));
     const ratioPercent = (totalWeight / maxCapacity) * 100;
     const isOverloaded = totalWeight > maxCapacity;
 
@@ -187,8 +192,8 @@ export class InventoryView {
     const metricsRow = DomHelper.createElement('div', { className: 'row g-2' });
 
     const tiles: Array<[string, string, string]> = [
-      ['Peso Carregado', `${totalWeight.toFixed(1)} lb`, 'bi-box-seam'],
-      ['Capacidade (15×FOR)', `${maxCapacity} lb (FOR ${char.strength})`, 'bi-shield-check'],
+      ['Peso (Itens+Moedas)', `${totalWeight.toFixed(1)} lb (${coinsWeight.toFixed(1)} moedas)`, 'bi-box-seam'],
+      ['Capacidade', `${maxCapacity} lb (FOR ${char.strength}×15×${carryMult})`, 'bi-shield-check'],
       ['Itens na Mochila', `${totalQuantity} un (${items.length} tipos)`, 'bi-list-ul']
     ];
 
@@ -227,7 +232,110 @@ export class InventoryView {
       )
     );
 
+    // Carteira de Moedas (PP/GP/EP/SP/CP) + Multiplicador de Carga (Sprint 4)
+    const coinsRow = DomHelper.createElement('form', {
+      className: 'row g-2 align-items-end mt-3 pt-3 border-top border-secondary-subtle'
+    });
+    const coinInputs: Record<'pp' | 'gp' | 'ep' | 'sp' | 'cp', HTMLInputElement> = {
+      pp: this.createCoinInput(coins.pp, !canModify),
+      gp: this.createCoinInput(coins.gp, !canModify),
+      ep: this.createCoinInput(coins.ep, !canModify),
+      sp: this.createCoinInput(coins.sp, !canModify),
+      cp: this.createCoinInput(coins.cp, !canModify)
+    };
+    const labels: Array<['pp' | 'gp' | 'ep' | 'sp' | 'cp', string]> = [
+      ['pp', 'PP'],
+      ['gp', 'GP (PO)'],
+      ['ep', 'EP'],
+      ['sp', 'SP (PP)'],
+      ['cp', 'CP (PC)']
+    ];
+    for (const [k, label] of labels) {
+      coinsRow.appendChild(
+        DomHelper.createElement('div', {
+          className: 'col-4 col-md-2 col-lg-1',
+          children: [
+            DomHelper.createElement('label', { className: 'form-label xsmall vtt-label mb-1', text: label }),
+            coinInputs[k]
+          ]
+        })
+      );
+    }
+
+    const multSel = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
+    for (const [val, label] of [
+      ['0.5', '0.5× (Minúsc.)'],
+      ['1', '1× (Padrão)'],
+      ['2', '2× (Grande / Powerful Build)'],
+      ['4', '4× (Enorme)']
+    ] as const) {
+      const o = DomHelper.createElement('option', { text: label, attrs: { value: val } });
+      if (Number(val) === carryMult) o.selected = true;
+      multSel.appendChild(o);
+    }
+    multSel.disabled = !canModify;
+    coinsRow.appendChild(
+      DomHelper.createElement('div', {
+        className: 'col-8 col-md-4 col-lg-3',
+        children: [
+          DomHelper.createElement('label', { className: 'form-label xsmall vtt-label mb-1', text: 'Porte / Carga' }),
+          multSel
+        ]
+      })
+    );
+
+    if (canModify) {
+      const saveCoinsBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold-outline btn-sm w-100',
+        attrs: { type: 'submit' },
+        text: 'Salvar Moedas'
+      });
+      coinsRow.appendChild(
+        DomHelper.createElement('div', { className: 'col-12 col-lg-2', children: [saveCoinsBtn] })
+      );
+      coinsRow.addEventListener('submit', (e) => {
+        e.preventDefault();
+        void this.handleSaveCoinsAndCarry(char, {
+          pp: Math.max(0, Math.floor(Number(coinInputs.pp.value) || 0)),
+          gp: Math.max(0, Math.floor(Number(coinInputs.gp.value) || 0)),
+          ep: Math.max(0, Math.floor(Number(coinInputs.ep.value) || 0)),
+          sp: Math.max(0, Math.floor(Number(coinInputs.sp.value) || 0)),
+          cp: Math.max(0, Math.floor(Number(coinInputs.cp.value) || 0))
+        }, Number(multSel.value) || 1);
+      });
+    }
+
+    card.appendChild(coinsRow);
     return card;
+  }
+
+  private createCoinInput(value: number, disabled: boolean): HTMLInputElement {
+    const input = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'number', min: '0', max: '9999999', step: '1' }
+    });
+    input.value = String(value);
+    input.disabled = disabled;
+    return input;
+  }
+
+  private async handleSaveCoinsAndCarry(
+    char: CharacterDTO,
+    coins: { pp: number; gp: number; ep: number; sp: number; cp: number },
+    carryMultiplier: number
+  ): Promise<void> {
+    try {
+      await this.api.updateCharacter(char.id, {
+        ...char,
+        coins,
+        carryMultiplier
+      });
+      DomHelper.showToast('Moedas e multiplicador de carga atualizados!', 'success');
+      if (this.onDataChanged) await this.onDataChanged();
+      else if (this.lastState) await this.render(this.lastState);
+    } catch (err) {
+      DomHelper.showToast(err instanceof Error ? err.message : 'Erro ao salvar moedas.', 'danger');
+    }
   }
 
   private buildCategorizedItemsCard(char: CharacterDTO, canModify: boolean): HTMLElement {
@@ -397,13 +505,35 @@ export class InventoryView {
         });
 
         if (canModify) {
+          const btnGroup = DomHelper.createElement('div', { className: 'd-flex gap-1 flex-shrink-0' });
+
+          const eqBtn = DomHelper.createElement('button', {
+            className: `btn btn-sm py-0 px-2 xsmall ${item.equipped ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+            attrs: { type: 'button', title: item.equipped ? 'Desequipar item' : 'Equipar item' },
+            text: item.equipped ? 'Equip.' : 'Usar'
+          });
+          eqBtn.addEventListener('click', () => {
+            void this.handleUpdateItem(item, { ...item, equipped: !item.equipped });
+          });
+
+          const plusBtn = DomHelper.createElement('button', {
+            className: 'btn btn-vtt-outline btn-sm py-0 px-2 xsmall',
+            attrs: { type: 'button', title: 'Adicionar +1 unidade' },
+            text: '+1'
+          });
+          plusBtn.addEventListener('click', () => {
+            void this.handleUpdateItem(item, { ...item, quantity: item.quantity + 1 });
+          });
+
           const delBtn = DomHelper.createElement('button', {
             className: 'btn btn-vtt-danger-outline btn-sm flex-shrink-0',
             attrs: { type: 'button', title: 'Remover item' },
             children: [DomHelper.icon('bi-trash')]
           });
           delBtn.addEventListener('click', () => void this.handleDeleteItem(item));
-          row.appendChild(delBtn);
+
+          btnGroup.append(eqBtn, plusBtn, delBtn);
+          row.appendChild(btnGroup);
         }
 
         groupBox.appendChild(row);
@@ -627,6 +757,22 @@ export class InventoryView {
       }
     } catch (error) {
       DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao adicionar item.', 'danger');
+    }
+  }
+
+  private async handleUpdateItem(
+    item: InventoryItemDTO,
+    input: InventoryItemInput
+  ): Promise<void> {
+    try {
+      await this.api.updateInventoryItem(item.id, input);
+      if (this.onDataChanged) {
+        await this.onDataChanged();
+      } else if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao atualizar item.', 'danger');
     }
   }
 

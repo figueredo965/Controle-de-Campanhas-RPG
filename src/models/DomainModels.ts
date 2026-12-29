@@ -8,6 +8,7 @@ import {
   CampaignStatus,
   CharacterAttackEntry,
   CharacterClassEntry,
+  CharacterCoins,
   CharacterCustomTabEntry,
   CharacterDTO,
   CharacterDamageResistanceEntry,
@@ -17,6 +18,8 @@ import {
   CharacterResourceEntry,
   CharacterSaveEntry,
   CharacterSkillEntry,
+  CharacterSpellEntry,
+  CharacterSpellSlotEntry,
   CharacterTitleEntry,
   CharacterType,
   CharacterVisibility,
@@ -445,6 +448,11 @@ export class CharacterModel extends CreatureStatsModel {
   private readonly _gallery: readonly string[];
   private readonly _relationships: readonly CharacterRelationshipEntry[];
   private readonly _visibility: CharacterVisibility;
+  private readonly _coins: CharacterCoins;
+  private readonly _carryMultiplier: number;
+  private readonly _spells: readonly CharacterSpellEntry[];
+  private readonly _spellSlots: readonly CharacterSpellSlotEntry[];
+  private readonly _spellcastingAbility: AbilityKey | '';
 
   public constructor(data: CharacterDTO) {
     super({
@@ -525,6 +533,20 @@ export class CharacterModel extends CreatureStatsModel {
     this._gallery = [...(data.gallery ?? [])];
     this._relationships = (data.relationships ?? []).map((r) => ({ ...r }));
     this._visibility = data.visibility ?? 'shared_players';
+    this._coins = {
+      pp: Math.max(0, Math.floor(data.coins?.pp ?? 0)),
+      gp: Math.max(0, Math.floor(data.coins?.gp ?? 0)),
+      ep: Math.max(0, Math.floor(data.coins?.ep ?? 0)),
+      sp: Math.max(0, Math.floor(data.coins?.sp ?? 0)),
+      cp: Math.max(0, Math.floor(data.coins?.cp ?? 0))
+    };
+    this._carryMultiplier =
+      typeof data.carryMultiplier === 'number' && data.carryMultiplier > 0
+        ? data.carryMultiplier
+        : 1;
+    this._spells = (data.spells ?? []).map((s) => ({ ...s }));
+    this._spellSlots = (data.spellSlots ?? []).map((s) => ({ ...s }));
+    this._spellcastingAbility = data.spellcastingAbility ?? '';
   }
 
   public get id(): number {
@@ -723,7 +745,12 @@ export class CharacterModel extends CreatureStatsModel {
       titles: this._titles.map((t) => ({ ...t })),
       gallery: [...this._gallery],
       relationships: this._relationships.map((r) => ({ ...r })),
-      visibility: this._visibility
+      visibility: this._visibility,
+      coins: { ...this._coins },
+      carryMultiplier: this._carryMultiplier,
+      spells: this._spells.map((s) => ({ ...s })),
+      spellSlots: this._spellSlots.map((s) => ({ ...s })),
+      spellcastingAbility: this._spellcastingAbility
     };
 
     if (this._playerName !== undefined) {

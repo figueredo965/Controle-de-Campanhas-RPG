@@ -27,6 +27,7 @@ import {
   PlayerInput,
   PluginCatalogDTO,
   RegisterInput,
+  RollHistoryEntry,
   SessionDTO,
   SessionInput,
   SystemSchemaDTO,
@@ -70,12 +71,14 @@ export const IPC_CHANNELS = {
   CHARACTER_UPDATE: 'character:update',
   CHARACTER_DELETE: 'character:delete',
   CHARACTER_ADD_ITEM: 'character:add-item',
+  CHARACTER_UPDATE_ITEM: 'character:update-item',
   CHARACTER_DELETE_ITEM: 'character:delete-item',
 
   SESSION_LIST_BY_CAMPAIGN: 'session:list-by-campaign',
   SESSION_CREATE: 'session:create',
   SESSION_UPDATE: 'session:update',
   SESSION_DELETE: 'session:delete',
+  SESSION_APPEND_ROLL: 'session:append-roll',
 
   MONSTER_LIST_BY_CAMPAIGN: 'monster:list-by-campaign',
   MONSTER_CREATE: 'monster:create',
@@ -163,6 +166,7 @@ export interface DndDesktopBridge {
     update(id: number, input: CharacterInput): Promise<IpcResult<CharacterDTO>>;
     remove(id: number): Promise<IpcResult>;
     addItem(input: InventoryItemInput): Promise<IpcResult<InventoryItemDTO>>;
+    updateItem(itemId: number, input: InventoryItemInput): Promise<IpcResult<InventoryItemDTO>>;
     deleteItem(itemId: number): Promise<IpcResult>;
   };
   sessions: {
@@ -170,6 +174,7 @@ export interface DndDesktopBridge {
     create(input: SessionInput): Promise<IpcResult<SessionDTO>>;
     update(id: number, input: SessionInput): Promise<IpcResult<SessionDTO>>;
     remove(id: number): Promise<IpcResult>;
+    appendRoll(sessionId: number, entry: Omit<RollHistoryEntry, 'id' | 'userId' | 'username'>): Promise<IpcResult<RollHistoryEntry>>;
   };
   monsters: {
     listByCampaign(campaignId: number): Promise<IpcResult<MonsterNpcDTO[]>>;

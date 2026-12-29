@@ -1479,10 +1479,128 @@ function testCharacterEngineExtended(): void {
   console.log('[TEST OK] Character Engine estendido (regras 3 colunas, PV Temp, morte, validação e DTO)');
 }
 
+function testSprint4DiceRestsCoinsAndValidation(): void {
+  // Parser avançado com RNG determinístico
+  const fixed4 = DndRulesHelper.evaluateDiceExpression('4d6kh3+2', {
+    rng: (() => {
+      const seq = [2, 6, 4, 5];
+      let i = 0;
+      return () => seq[i++ % seq.length];
+    })()
+  });
+  assert.strictEqual(fixed4.total, 17); // 6+5+4 + 2
+  assert.strictEqual(fixed4.terms[0].kept.length, 3);
+
+  // Crítico dobra apenas os dados, não o bônus fixo
+  const critRoll = DndRulesHelper.evaluateDiceExpression('1d8+1d6+4', {
+    isCritical: true,
+    rng: () => 5
+  });
+  assert.strictEqual(critRoll.total, 24); // (5+5) + (5+5) + 4
+  assert.strictEqual(critRoll.flatBonus, 4);
+
+  // Moedas e carga
+  assert.strictEqual(DndRulesHelper.getCoinsWeight({ pp: 0, gp: 100, ep: 0, sp: 50, cp: 0 }), 3);
+  assert.strictEqual(DndRulesHelper.getCarryCapacity(12, 2), 360);
+
+  // Descanso Curto vs Descanso Longo (5e vs 5.5)
+  const sampleResources = [
+    { id: 'r1', name: 'Retomar o Fôlego', current: 0, max: 1, recharge: 'short_rest' as const },
+    { id: 'r2', name: 'Fúria', current: 1, max: 3, recharge: 'long_rest' as const },
+    { id: 'r3', name: 'Especial', current: 0, max: 1, recharge: 'manual' as const }
+  ];
+  const shortRes = DndRulesHelper.computeRestRecovery({
+    kind: 'short',
+    edition: '5e',
+    hpCurrent: 12,
+    hpMax: 30,
+    hitDiceCurrent: 1,
+    hitDiceTotal: 4,
+    resources: sampleResources,
+    spellSlots: [{ level: 1, current: 0, max: 3 }]
+  });
+  assert.strictEqual(shortRes.hpCurrent, 12);
+  assert.strictEqual(shortRes.resources[0].current, 1);
+  assert.strictEqual(shortRes.resources[1].current, 1);
+  assert.strictEqual(shortRes.spellSlots[0].current, 0);
+
+  const long5e = DndRulesHelper.computeRestRecovery({
+    kind: 'long',
+    edition: '5e',
+    hpCurrent: 12,
+    hpMax: 30,
+    hitDiceCurrent: 1,
+    hitDiceTotal: 4,
+    resources: sampleResources,
+    spellSlots: [{ level: 1, current: 0, max: 3 }]
+  });
+  assert.strictEqual(long5e.hpCurrent, 30);
+  assert.strictEqual(long5e.hitDiceCurrent, 3); // 1 + floor(4/2)
+  assert.strictEqual(long5e.resources[1].current, 3);
+  assert.strictEqual(long5e.resources[2].current, 0);
+  assert.strictEqual(long5e.spellSlots[0].current, 3);
+
+  const long55 = DndRulesHelper.computeRestRecovery({
+    kind: 'long',
+    edition: '5.5',
+    hpCurrent: 12,
+    hpMax: 30,
+    hitDiceCurrent: 1,
+    hitDiceTotal: 4,
+    resources: sampleResources,
+    spellSlots: [{ level: 1, current: 0, max: 3 }]
+  });
+  assert.strictEqual(long55.hitDiceCurrent, 4); // 5.5 recupera todos os dados de vida
+
+  // Validação de moedas, magias e rolagens persistidas
+  const validator = new ValidationService();
+  const validRoll = validator.validateRollHistoryInput({
+    label: 'Ataque Espada',
+    formula: '1d20+6',
+    total: 24,
+    rolls: [18],
+    chosenRoll: 18,
+    visibility: 'gm',
+    rollMode: 'normal',
+    isCritical: false,
+    isFumble: false,
+    timestamp: new Date().toISOString()
+  });
+  assert.strictEqual(validRoll.visibility, 'gm');
+  assert.throws(
+    () =>
+      validator.validateRollHistoryInput({
+        label: 'Bad',
+        formula: '1d20',
+        total: 10,
+        rolls: [],
+        visibility: 'public',
+        timestamp: new Date().toISOString()
+      }),
+    ValidationError
+  );
+
+  const validItem = validator.validateInventoryItemInput({
+    characterId: 1,
+    name: 'Escudo',
+    quantity: 1,
+    weight: 6,
+    category: 'Armadura',
+    description: '+2 CA',
+    equipped: true,
+    armorAc: 2
+  });
+  assert.strictEqual(validItem.equipped, true);
+  assert.strictEqual(validItem.armorAc, 2);
+
+  console.log('[TEST OK] Sprint 4 (parser avançado NdXkhY, crítico, descansos 5e/5.5, moedas/carga e rolador persistente)');
+}
+
 async function runAll(): Promise<void> {
-  console.log('=== Executando Suíte Completa de Testes (Sprint 3 — Folha 3 Colunas) ===');
+  console.log('=== Executando Suíte Completa de Testes (Sprint 4 — Combate, Abas & Rolador) ===');
   testDnd5eRules();
   testCharacterEngineExtended();
+  testSprint4DiceRestsCoinsAndValidation();
   testDomainModels();
   testValidationSecurity();
   await testAuthAndWhatsAppSecurity();

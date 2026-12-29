@@ -1,5 +1,5 @@
 import { RowDataPacket } from 'mysql2/promise';
-import { SessionDTO, SessionInput, SessionStatus } from '../shared/types';
+import { RollHistoryEntry, SessionDTO, SessionInput, SessionStatus } from '../shared/types';
 import { BaseRepository } from './BaseRepository';
 
 interface SessionRow extends RowDataPacket {
@@ -12,13 +12,28 @@ interface SessionRow extends RowDataPacket {
   xp_distributed: number;
   next_session_date: Date | string | null;
   reminder_sent: number | boolean;
+  roll_history_json?: string | null;
   created_at: Date | string;
 }
+
+const MAX_ROLL_HISTORY_PER_SESSION = 150;
 
 /**
  * Repository for managing campaign game sessions and reminder dispatch status.
  */
 export class SessionRepository extends BaseRepository {
+  private parseRollHistory(raw: string | null | undefined): RollHistoryEntry[] {
+    if (!raw || typeof raw !== 'string') {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as RollHistoryEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
   private mapRow(row: SessionRow): SessionDTO {
     return {
       id: this.toNumber(row.id),
@@ -30,6 +45,7 @@ export class SessionRepository extends BaseRepository {
       xpDistributed: this.toNumber(row.xp_distributed, 0),
       nextSessionDate: this.toNullableIsoString(row.next_session_date),
       reminderSent: this.toBoolean(row.reminder_sent),
+      rollHistory: this.parseRollHistory(row.roll_history_json),
       createdAt: this.toIsoString(row.created_at),
     };
   }
@@ -46,6 +62,7 @@ export class SessionRepository extends BaseRepository {
          xp_distributed,
          next_session_date,
          reminder_sent,
+         roll_history_json,
          created_at
        FROM sessions
        WHERE campaign_id = ?
@@ -68,6 +85,7 @@ export class SessionRepository extends BaseRepository {
          xp_distributed,
          next_session_date,
          reminder_sent,
+         roll_history_json,
          created_at
        FROM sessions
        WHERE id = ?
@@ -175,5 +193,24 @@ export class SessionRepository extends BaseRepository {
       [sent, id]
     );
     return result.affectedRows > 0;
+  }
+
+  public async appendRollHistory(
+    sessionId: number,
+    entry: RollHistoryEntry
+  ): Promise<RollHistoryEntry | null> {
+    const session = await this.findById(sessionId);
+    if (!session) {
+      return null;
+    }
+    const current = session.rollHistory ?? [];
+    const next = [entry, ...current].slice(0, MAX_ROLL_HISTORY_PER_SESSION);
+    await this.db.execute(
+      `UPDATE sessions
+       SET roll_history_json = ?
+       WHERE id = ?`,
+      [JSON.stringify(next), sessionId]
+    );
+    return entry;
   }
 }

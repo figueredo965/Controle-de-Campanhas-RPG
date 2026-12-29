@@ -98,6 +98,51 @@ export interface CampaignPlayerDTO {
   joinedAt: string;
 }
 
+export interface CharacterCoins {
+  pp: number;
+  gp: number;
+  ep: number;
+  sp: number;
+  cp: number;
+}
+
+export interface CharacterSpellEntry {
+  id: string;
+  name: string;
+  level: number;
+  school?: string;
+  castingTime?: string;
+  range?: string;
+  duration?: string;
+  concentration?: boolean;
+  ritual?: boolean;
+  prepared?: boolean;
+  description?: string;
+}
+
+export interface CharacterSpellSlotEntry {
+  level: number;
+  current: number;
+  max: number;
+}
+
+export interface RollHistoryEntry {
+  id: string;
+  label: string;
+  formula: string;
+  total: number;
+  rolls: number[];
+  chosenRoll?: number;
+  visibility: RollVisibility;
+  rollMode?: RollMode;
+  isCritical?: boolean;
+  isFumble?: boolean;
+  userId?: number;
+  username?: string;
+  characterName?: string;
+  timestamp: string;
+}
+
 export interface InventoryItemDTO {
   id: number;
   characterId: number;
@@ -106,6 +151,8 @@ export interface InventoryItemDTO {
   weight: number;
   category: string;
   description: string;
+  equipped?: boolean;
+  armorAc?: number | null;
 }
 
 export interface InventoryItemInput {
@@ -115,6 +162,8 @@ export interface InventoryItemInput {
   weight: number;
   category: string;
   description: string;
+  equipped?: boolean;
+  armorAc?: number | null;
 }
 
 export type CharacterType = 'pc' | 'npc';
@@ -259,6 +308,11 @@ export interface CharacterExtendedFields {
   gallery?: string[];
   relationships?: CharacterRelationshipEntry[];
   visibility?: CharacterVisibility;
+  coins?: CharacterCoins;
+  carryMultiplier?: number;
+  spells?: CharacterSpellEntry[];
+  spellSlots?: CharacterSpellSlotEntry[];
+  spellcastingAbility?: AbilityKey | '';
 }
 
 export interface CharacterDTO extends CharacterExtendedFields {
@@ -316,6 +370,7 @@ export interface SessionDTO {
   xpDistributed: number;
   nextSessionDate: string | null;
   reminderSent: boolean;
+  rollHistory?: RollHistoryEntry[];
   createdAt: string;
 }
 

@@ -17,6 +17,7 @@ import type {
   MonsterNpcInput,
   PlayerInput,
   RegisterInput,
+  RollHistoryEntry,
   SessionInput,
   SystemSchemaInput,
   VttAssetCategory,
@@ -56,12 +57,14 @@ const CHANNELS: typeof IPC_CHANNELS = {
   CHARACTER_UPDATE: 'character:update',
   CHARACTER_DELETE: 'character:delete',
   CHARACTER_ADD_ITEM: 'character:add-item',
+  CHARACTER_UPDATE_ITEM: 'character:update-item',
   CHARACTER_DELETE_ITEM: 'character:delete-item',
 
   SESSION_LIST_BY_CAMPAIGN: 'session:list-by-campaign',
   SESSION_CREATE: 'session:create',
   SESSION_UPDATE: 'session:update',
   SESSION_DELETE: 'session:delete',
+  SESSION_APPEND_ROLL: 'session:append-roll',
 
   MONSTER_LIST_BY_CAMPAIGN: 'monster:list-by-campaign',
   MONSTER_CREATE: 'monster:create',
@@ -150,13 +153,19 @@ const dndDesktopBridge: DndDesktopBridge = {
     update: (id: number, input: CharacterInput) => invoke(CHANNELS.CHARACTER_UPDATE, id, input),
     remove: (id: number) => invoke(CHANNELS.CHARACTER_DELETE, id),
     addItem: (input: InventoryItemInput) => invoke(CHANNELS.CHARACTER_ADD_ITEM, input),
+    updateItem: (itemId: number, input: InventoryItemInput) =>
+      invoke(CHANNELS.CHARACTER_UPDATE_ITEM, itemId, input),
     deleteItem: (itemId: number) => invoke(CHANNELS.CHARACTER_DELETE_ITEM, itemId)
   },
   sessions: {
     listByCampaign: (campaignId: number) => invoke(CHANNELS.SESSION_LIST_BY_CAMPAIGN, campaignId),
     create: (input: SessionInput) => invoke(CHANNELS.SESSION_CREATE, input),
     update: (id: number, input: SessionInput) => invoke(CHANNELS.SESSION_UPDATE, id, input),
-    remove: (id: number) => invoke(CHANNELS.SESSION_DELETE, id)
+    remove: (id: number) => invoke(CHANNELS.SESSION_DELETE, id),
+    appendRoll: (
+      sessionId: number,
+      entry: Omit<RollHistoryEntry, 'id' | 'userId' | 'username'>
+    ) => invoke(CHANNELS.SESSION_APPEND_ROLL, sessionId, entry)
   },
   monsters: {
     listByCampaign: (campaignId: number) => invoke(CHANNELS.MONSTER_LIST_BY_CAMPAIGN, campaignId),

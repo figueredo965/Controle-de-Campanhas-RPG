@@ -273,6 +273,7 @@ flowchart LR
   git commit -m "feat(character): adiciona ataques configuraveis, descansos, abas e rolador persistente (Sprint 4)"
   git push origin main
   ```
+- **Status atual:** `[PARCIALMENTE VALIDADO — SPRINT 4]` — Código entregue, `tsc --noEmit` (Main/Renderer) e `npm run build` aprovados, **12/12 suítes** do `npm test` aprovadas com `SKIP_DB_TEST=1`. Migração `005_character_coins_spells_and_session_rolls` e *smoke test* visual no Electron pendentes até reativação do MySQL remoto.
 
 ---
 
@@ -527,6 +528,7 @@ O servidor MySQL configurado no `.env` retornou `ERR CODE: ETIMEDOUT FATAL: true
 | **S2** | Migração `003_system_schemas_and_campaign_system_id` (tabela `system_schemas` e coluna `campaigns.system_id`) | Testes rodados com `SKIP_DB_TEST=1` | Executar `SchemaManager.initializeSchema()` e confirmar tabela e coluna no MySQL. |
 | **S2** | CRUD real de `SystemSchemaRepository` e persistência de `campaigns.system_id` em `CampaignRepository` | Testes usaram fallback JSON local (`custom-systems-cache.json`) | Criar, editar, duplicar, vincular a campanha e excluir um sistema próprio gravando no MySQL real. |
 | **S3** | Migração `004_character_extended_sheet` (38 colunas novas em `characters`) e CRUD real em `CharacterRepository` | MySQL remoto ainda não reativado (`SKIP_DB_TEST=1`) | Executar `SchemaManager.initializeSchema()`, validar leitura/escrita de salvaguardas, perícias, PV Temp, testes contra a morte e visibilidade `private_gm` no MySQL real. |
+| **S4** | Migração `005_character_coins_spells_and_session_rolls` (`characters.coins_json`/`spells_json`/`spell_slots_json`, `character_items.equipped`/`armor_ac`, `sessions.roll_history_json`) | MySQL remoto ainda não reativado (`SKIP_DB_TEST=1`) | Validar `updateItem()`, persistência de moedas/magias/ataques e `SESSION_APPEND_ROLL` (confirmando filtro `gm` para outros jogadores). |
 
 ### 2. Testes Manuais / Visuais no Electron Não Executados (`npm start`)
 Como o aplicativo fecha no boot sem MySQL ativo, os fluxos de interface e integração nativa abaixo ainda precisam de *smoke test* manual:
@@ -543,6 +545,7 @@ Como o aplicativo fecha no boot sem MySQL ativo, os fluxos de interface e integr
 | **S2** | Construtor de Sistema Próprio (Visual e JSON) | Criar, duplicar, editar (nas duas abas) e excluir um sistema próprio na UI real. |
 | **S2** | Plugins `.json` (`userData/plugins/`) | Testar diálogo nativo **Importar .json**, botão **Recarregar** e **Abrir Pasta** (`shell.openPath`), além da exibição de erro para JSON inválido. |
 | **S3** | Folha visual 3 colunas (`CharacterView.ts`) | Validar responsividade sem scroll horizontal em `1280×800`/`1360×860+`, cliques em atributos/salvaguardas/perícias/iniciativa com `PÚBLICO \| MESTRE` e `VANTAGEM \| NORMAL \| DESVANTAGEM`, absorção de PV Temp e Testes contra a Morte. |
+| **S4** | Ataques configuráveis, Descansos 5e/5.5, Grimório & Inventário com moedas | Testar engrenagem de ataque, modificadores globais de dano, crítico dobrando apenas dados, Descanso Curto/Longo, aba `MAGIAS`, `updateItem()` e sobrecarga com moedas no Electron. |
 
 ### 3. Itens Técnicos / Melhorias Residuais Observados (Não Bloqueantes)
 - **Sprint 1 — `players.callmebot_apikey` em repouso no MySQL:** a chave já é omitida/redigida dos DTOs para `PLAYER`/terceiros e mascarada em logs/erros, porém a coluna `callmebot_apikey` no MySQL ainda guarda texto em claro (avaliar criptografia em repouso ou migração para cofre local em sprint futura).

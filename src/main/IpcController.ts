@@ -390,6 +390,28 @@ export class IpcController {
       return this.deps.characterRepository.addItem(validated);
     });
 
+    this.handle(
+      IPC_CHANNELS.CHARACTER_UPDATE_ITEM,
+      async (_event, itemId: number, input: InventoryItemInput) => {
+        const user = this.requireUser();
+        const safeItemId = this.validatePositiveId(itemId, 'ID do item');
+        const itemContext = await this.deps.characterRepository.findItemContext(safeItemId);
+        if (!itemContext) {
+          throw new Error('Item de inventário não encontrado.');
+        }
+        await this.requireCharacterModifyAccess(itemContext.characterId, user);
+        const validated = this.deps.validationService.validateInventoryItemInput({
+          ...input,
+          characterId: itemContext.characterId
+        });
+        const updated = await this.deps.characterRepository.updateItem(safeItemId, validated);
+        if (!updated) {
+          throw new Error('Item de inventário não encontrado.');
+        }
+        return updated;
+      }
+    );
+
     this.handle(IPC_CHANNELS.CHARACTER_DELETE_ITEM, async (_event, itemId: number) => {
       const user = this.requireUser();
       const safeItemId = this.validatePositiveId(itemId, 'ID do item');
@@ -411,8 +433,57 @@ export class IpcController {
       const user = this.requireUser();
       const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
       await this.requireCampaignReadAccess(safeCampaignId, user);
-      return this.deps.sessionRepository.findByCampaign(safeCampaignId);
+      const sessions = await this.deps.sessionRepository.findByCampaign(safeCampaignId);
+      if (user.role === 'DM') {
+        return sessions;
+      }
+      return sessions.map((s) => ({
+        ...s,
+        rollHistory: (s.rollHistory ?? []).filter(
+          (r) => r.visibility !== 'gm' || r.userId === user.id
+        )
+      }));
     });
+
+    this.handle(
+      IPC_CHANNELS.SESSION_APPEND_ROLL,
+      async (
+        _event,
+        sessionId: number,
+        entry: {
+          label: string;
+          formula: string;
+          total: number;
+          rolls: number[];
+          chosenRoll?: number;
+          visibility: 'public' | 'gm';
+          rollMode?: 'advantage' | 'normal' | 'disadvantage';
+          isCritical?: boolean;
+          isFumble?: boolean;
+          characterName?: string;
+          timestamp: string;
+        }
+      ) => {
+        const user = this.requireUser();
+        const safeSessionId = this.validatePositiveId(sessionId, 'ID da sessão');
+        const session = await this.deps.sessionRepository.findById(safeSessionId);
+        if (!session) {
+          throw new Error('Sessão não encontrada.');
+        }
+        await this.requireCampaignReadAccess(session.campaignId, user);
+        const validated = this.deps.validationService.validateRollHistoryInput(entry);
+        const saved = await this.deps.sessionRepository.appendRollHistory(safeSessionId, {
+          ...validated,
+          id: crypto.randomUUID(),
+          userId: user.id,
+          username: user.username
+        });
+        if (!saved) {
+          throw new Error('Falha ao registrar rolagem na sessão.');
+        }
+        return saved;
+      }
+    );
 
     this.handle(IPC_CHANNELS.SESSION_CREATE, async (_event, input: SessionInput) => {
       const user = this.requireDm();
