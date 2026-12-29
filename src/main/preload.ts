@@ -18,6 +18,7 @@ import type {
   PlayerInput,
   RegisterInput,
   SessionInput,
+  SystemSchemaInput,
   VttAssetCategory,
   VttSceneInput,
   VttSceneUpdateInput,
@@ -97,6 +98,18 @@ const CHANNELS: typeof IPC_CHANNELS = {
   VTT_UPDATE_TOKEN: 'vtt:update-token',
   VTT_DELETE_TOKEN: 'vtt:delete-token',
   VTT_IMPORT_IMAGE_ASSET: 'vtt:import-image-asset',
+
+  SYSTEM_SCHEMA_LIST: 'system-schema:list',
+  SYSTEM_SCHEMA_GET: 'system-schema:get',
+  SYSTEM_SCHEMA_CREATE: 'system-schema:create',
+  SYSTEM_SCHEMA_UPDATE: 'system-schema:update',
+  SYSTEM_SCHEMA_DELETE: 'system-schema:delete',
+  SYSTEM_SCHEMA_DUPLICATE: 'system-schema:duplicate',
+
+  PLUGIN_LIST: 'plugin:list',
+  PLUGIN_RELOAD: 'plugin:reload',
+  PLUGIN_IMPORT_JSON: 'plugin:import-json',
+  PLUGIN_OPEN_FOLDER: 'plugin:open-folder',
 
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 };
@@ -197,6 +210,22 @@ const dndDesktopBridge: DndDesktopBridge = {
     deleteToken: (id: number) => invoke(CHANNELS.VTT_DELETE_TOKEN, id),
     importImageAsset: (category: VttAssetCategory) =>
       invoke(CHANNELS.VTT_IMPORT_IMAGE_ASSET, category)
+  },
+  systems: {
+    list: () => invoke(CHANNELS.SYSTEM_SCHEMA_LIST),
+    get: (id: string) => invoke(CHANNELS.SYSTEM_SCHEMA_GET, id),
+    create: (input: SystemSchemaInput) => invoke(CHANNELS.SYSTEM_SCHEMA_CREATE, input),
+    update: (id: string, input: SystemSchemaInput) =>
+      invoke(CHANNELS.SYSTEM_SCHEMA_UPDATE, id, input),
+    remove: (id: string) => invoke(CHANNELS.SYSTEM_SCHEMA_DELETE, id),
+    duplicate: (sourceId: string, newId: string, newName: string) =>
+      invoke(CHANNELS.SYSTEM_SCHEMA_DUPLICATE, sourceId, newId, newName)
+  },
+  plugins: {
+    list: () => invoke(CHANNELS.PLUGIN_LIST),
+    reload: () => invoke(CHANNELS.PLUGIN_RELOAD),
+    importJson: () => invoke(CHANNELS.PLUGIN_IMPORT_JSON),
+    openFolder: () => invoke(CHANNELS.PLUGIN_OPEN_FOLDER)
   },
   system: {
     openExternalWhatsApp: (url: string) => invoke(CHANNELS.SYSTEM_OPEN_EXTERNAL, url)

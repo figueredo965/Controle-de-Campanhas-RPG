@@ -15,6 +15,8 @@ import { AuthError, AuthService } from '../services/AuthService';
 import { ApiConfigService } from '../services/ApiConfigService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
+import { PluginLoaderService } from '../services/PluginLoaderService';
+import { SystemSchemaService } from '../services/SystemSchemaService';
 import { TranslationApiService } from '../services/TranslationApiService';
 import { UtilityApiService } from '../services/UtilityApiService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
@@ -39,6 +41,7 @@ import {
   PlayerInput,
   RegisterInput,
   SessionInput,
+  SystemSchemaInput,
   UserDTO,
   VttAssetCategory,
   VttAssetImportResult,
@@ -67,6 +70,8 @@ export interface IpcControllerDependencies {
   whatsAppNotificationService: WhatsAppNotificationService;
   utilityApiService: UtilityApiService;
   freesoundApiService: FreesoundApiService;
+  systemSchemaService?: SystemSchemaService;
+  pluginLoaderService?: PluginLoaderService;
   allowedEntryFilePath?: string;
 }
 
@@ -99,6 +104,8 @@ export class IpcController {
     this.registerApiHandlers();
     this.registerAudioHandlers();
     this.registerVttHandlers();
+    this.registerSystemSchemaHandlers();
+    this.registerPluginHandlers();
     this.registerSystemHandlers();
   }
 
@@ -1185,6 +1192,119 @@ export class IpcController {
       );
     }
     return canonicalTarget;
+  }
+
+  private registerSystemSchemaHandlers(): void {
+    this.handle(IPC_CHANNELS.SYSTEM_SCHEMA_LIST, async () => {
+      this.requireUser();
+      if (!this.deps.systemSchemaService) {
+        throw new Error('Serviço de sistemas multi-sistema não configurado.');
+      }
+      return this.deps.systemSchemaService.listAll();
+    });
+
+    this.handle(IPC_CHANNELS.SYSTEM_SCHEMA_GET, async (_event, id: string) => {
+      this.requireUser();
+      if (!this.deps.systemSchemaService) {
+        throw new Error('Serviço de sistemas multi-sistema não configurado.');
+      }
+      const schema = await this.deps.systemSchemaService.getById(id);
+      if (!schema) {
+        throw new Error('Sistema não encontrado.');
+      }
+      return schema;
+    });
+
+    this.handle(
+      IPC_CHANNELS.SYSTEM_SCHEMA_CREATE,
+      async (_event, input: SystemSchemaInput) => {
+        const user = this.requireDm();
+        if (!this.deps.systemSchemaService) {
+          throw new Error('Serviço de sistemas multi-sistema não configurado.');
+        }
+        return this.deps.systemSchemaService.create(user.id, input);
+      }
+    );
+
+    this.handle(
+      IPC_CHANNELS.SYSTEM_SCHEMA_UPDATE,
+      async (_event, id: string, input: SystemSchemaInput) => {
+        this.requireDm();
+        if (!this.deps.systemSchemaService) {
+          throw new Error('Serviço de sistemas multi-sistema não configurado.');
+        }
+        return this.deps.systemSchemaService.update(id, input);
+      }
+    );
+
+    this.handle(IPC_CHANNELS.SYSTEM_SCHEMA_DELETE, async (_event, id: string) => {
+      this.requireDm();
+      if (!this.deps.systemSchemaService) {
+        throw new Error('Serviço de sistemas multi-sistema não configurado.');
+      }
+      await this.deps.systemSchemaService.delete(id);
+    });
+
+    this.handle(
+      IPC_CHANNELS.SYSTEM_SCHEMA_DUPLICATE,
+      async (_event, sourceId: string, newId: string, newName: string) => {
+        const user = this.requireDm();
+        if (!this.deps.systemSchemaService) {
+          throw new Error('Serviço de sistemas multi-sistema não configurado.');
+        }
+        return this.deps.systemSchemaService.duplicate(user.id, sourceId, newId, newName);
+      }
+    );
+  }
+
+  private registerPluginHandlers(): void {
+    this.handle(IPC_CHANNELS.PLUGIN_LIST, async () => {
+      this.requireUser();
+      if (!this.deps.pluginLoaderService) {
+        throw new Error('Carregador de plugins não configurado.');
+      }
+      return this.deps.pluginLoaderService.getCatalog();
+    });
+
+    this.handle(IPC_CHANNELS.PLUGIN_RELOAD, async () => {
+      this.requireDm();
+      if (!this.deps.pluginLoaderService) {
+        throw new Error('Carregador de plugins não configurado.');
+      }
+      return this.deps.pluginLoaderService.reload();
+    });
+
+    this.handle(IPC_CHANNELS.PLUGIN_IMPORT_JSON, async () => {
+      this.requireDm();
+      if (!this.deps.pluginLoaderService) {
+        throw new Error('Carregador de plugins não configurado.');
+      }
+
+      const dialogOptions: OpenDialogOptions = {
+        title: 'Importar pacote / plugin homebrew (.json)',
+        filters: [{ name: 'Plugins JSON', extensions: ['json'] }],
+        properties: ['openFile']
+      };
+      const focusedWindow = BrowserWindow.getFocusedWindow();
+      const result = focusedWindow
+        ? await dialog.showOpenDialog(focusedWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions);
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+
+      return this.deps.pluginLoaderService.importPluginFile(result.filePaths[0]);
+    });
+
+    this.handle(IPC_CHANNELS.PLUGIN_OPEN_FOLDER, async () => {
+      this.requireDm();
+      if (!this.deps.pluginLoaderService) {
+        throw new Error('Carregador de plugins não configurado.');
+      }
+      this.deps.pluginLoaderService.ensurePluginsDir();
+      await shell.openPath(this.deps.pluginLoaderService.getPluginsDir());
+    });
   }
 
   private registerSystemHandlers(): void {

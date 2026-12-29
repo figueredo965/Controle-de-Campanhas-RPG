@@ -12,9 +12,16 @@ import {
   LoginInput,
   MonsterNpcInput,
   PlayerInput,
+  PluginManifestType,
   RegisterInput,
   SessionInput,
   SessionStatus,
+  SystemAttributeDef,
+  SystemFormulaDef,
+  SystemResourceDef,
+  SystemSavingThrowDef,
+  SystemSchemaInput,
+  SystemSkillDef,
   UserRole,
   VttAssetCategory,
   VttGridType,
@@ -64,6 +71,16 @@ const VALID_USER_ROLES: readonly UserRole[] = ['DM', 'PLAYER'];
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_ALLOWED_CHARS_REGEX = /^[+\d\s()-]+$/;
 const CALLMEBOT_API_KEY_REGEX = /^[A-Za-z0-9_-]{4,64}$/;
+const SYSTEM_SLUG_REGEX = /^[a-z0-9][a-z0-9_-]{1,78}$/;
+const SAFE_FORMULA_REGEX = /^[a-zA-Z0-9_+\-*/().,\s]+$/;
+const VALID_PLUGIN_TYPES: readonly PluginManifestType[] = [
+  'system_schema',
+  'bestiary',
+  'handout_template',
+  'map_template',
+  'random_table'
+];
+const VALID_RESOURCE_RECHARGES = ['short_rest', 'long_rest', 'session', 'manual'] as const;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -282,9 +299,19 @@ export class ValidationService {
   public validateCampaignInput(input: CampaignInput): CampaignInput {
     this.assertObject(input, 'Dados da campanha');
 
+    let systemId: string | null | undefined;
+    if (input.systemId !== undefined) {
+      if (input.systemId === null || String(input.systemId).trim() === '') {
+        systemId = null;
+      } else {
+        systemId = this.validateSystemSchemaId(input.systemId);
+      }
+    }
+
     return {
       name: this.sanitizeText(input.name, 120, 'Nome da campanha', false),
       description: this.sanitizeText(input.description, 2000, 'Descrição da campanha', true),
+      ...(systemId !== undefined ? { systemId } : {}),
       systemVersion: this.sanitizeText(input.systemVersion, 60, 'Versão do sistema', false),
       status: this.validateEnum(input.status, VALID_CAMPAIGN_STATUSES, 'Status da campanha'),
       nextSessionAt: this.validateDateString(input.nextSessionAt, 'Data da próxima sessão', true)
@@ -863,6 +890,246 @@ export class ValidationService {
 
   public validateCoinAmount(value: unknown, fieldName: string): number {
     return this.validateIntRange(value, 0, 1_000_000_000, fieldName);
+  }
+
+  public validateSystemSchemaId(value: unknown, fieldName = 'ID do sistema'): string {
+    const raw = this.sanitizeText(value, 80, fieldName, false).toLowerCase();
+    if (!SYSTEM_SLUG_REGEX.test(raw)) {
+      throw new ValidationError(
+        `${fieldName} inválido. Use entre 2 e 79 caracteres (letras minúsculas, números, "-" ou "_").`
+      );
+    }
+    return raw;
+  }
+
+  public validateSafeFormulaExpression(value: unknown, fieldName = 'Expressão de fórmula'): string {
+    const clean = this.sanitizeText(value, 160, fieldName, false);
+    if (!SAFE_FORMULA_REGEX.test(clean)) {
+      throw new ValidationError(
+        `${fieldName} contém caracteres não permitidos. Use apenas identificadores, números e operadores (+ - * / ( ) , .).`
+      );
+    }
+    const lower = clean.toLowerCase();
+    for (const forbidden of ['eval', 'function', 'process', 'require', 'import', 'global', 'window', 'constructor', 'prototype', '__proto__']) {
+      if (new RegExp(`\\b${forbidden}\\b`).test(lower)) {
+        throw new ValidationError(`${fieldName} contém termo reservado proibido (${forbidden}).`);
+      }
+    }
+    return clean;
+  }
+
+  public validateSystemSchemaInput(input: unknown): SystemSchemaInput {
+    this.assertObject(input, 'Esquema de sistema (SystemSchema)');
+    const raw = input as Record<string, unknown>;
+
+    const id = this.validateSystemSchemaId(raw.id, 'ID do sistema');
+    const name = this.sanitizeText(raw.name, 120, 'Nome do sistema', false);
+    const version = this.sanitizeText(raw.version ?? '1.0', 40, 'Versão do sistema', false);
+
+    if (!Array.isArray(raw.attributes) || raw.attributes.length === 0 || raw.attributes.length > 32) {
+      throw new ValidationError('attributes deve ser uma lista com 1 a 32 atributos.');
+    }
+
+    const attrIds = new Set<string>();
+    const attributes: SystemAttributeDef[] = raw.attributes.map((item, idx) => {
+      this.assertObject(item, `Atributo #${idx + 1}`);
+      const a = item as Record<string, unknown>;
+      const attrId = this.validateSystemSchemaId(a.id, `ID do atributo #${idx + 1}`);
+      if (attrIds.has(attrId)) {
+        throw new ValidationError(`ID de atributo duplicado: ${attrId}.`);
+      }
+      attrIds.add(attrId);
+      const min = this.validateIntRange(a.min ?? 0, -100, 1000, `Valor mínimo de ${attrId}`);
+      const max = this.validateIntRange(a.max ?? 20, min, 10000, `Valor máximo de ${attrId}`);
+      const defaultValue = this.validateIntRange(
+        a.defaultValue ?? min,
+        min,
+        max,
+        `Valor padrão de ${attrId}`
+      );
+      const def: SystemAttributeDef = {
+        id: attrId,
+        label: this.sanitizeText(a.label, 60, `Nome do atributo ${attrId}`, false),
+        shortLabel: this.sanitizeText(a.shortLabel, 12, `Sigla do atributo ${attrId}`, false),
+        min,
+        max,
+        defaultValue
+      };
+      if (a.modifierFormula !== undefined && String(a.modifierFormula).trim() !== '') {
+        def.modifierFormula = this.validateSafeFormulaExpression(
+          a.modifierFormula,
+          `Fórmula de modificador de ${attrId}`
+        );
+      }
+      return def;
+    });
+
+    const savingThrows: SystemSavingThrowDef[] = this.validateAttrLinkedList(
+      raw.savingThrows ?? [],
+      attrIds,
+      'Salvaguarda',
+      32
+    );
+    const skills: SystemSkillDef[] = this.validateAttrLinkedList(
+      raw.skills ?? [],
+      attrIds,
+      'Perícia',
+      80
+    );
+
+    if (!Array.isArray(raw.resources) || raw.resources.length > 32) {
+      throw new ValidationError('resources deve ser uma lista com até 32 recursos.');
+    }
+    const resourceIds = new Set<string>();
+    const resources: SystemResourceDef[] = raw.resources.map((item, idx) => {
+      this.assertObject(item, `Recurso #${idx + 1}`);
+      const r = item as Record<string, unknown>;
+      const resId = this.validateSystemSchemaId(r.id, `ID do recurso #${idx + 1}`);
+      if (resourceIds.has(resId)) {
+        throw new ValidationError(`ID de recurso duplicado: ${resId}.`);
+      }
+      resourceIds.add(resId);
+      const min = this.validateIntRange(r.min ?? 0, -1000, 999999, `Mínimo de ${resId}`);
+      const max = this.validateIntRange(r.max ?? 999, min, 99999999, `Máximo de ${resId}`);
+      const defaultMax = this.validateIntRange(
+        r.defaultMax ?? Math.min(max, Math.max(min, 10)),
+        min,
+        max,
+        `Máximo padrão de ${resId}`
+      );
+      const res: SystemResourceDef = {
+        id: resId,
+        label: this.sanitizeText(r.label, 60, `Nome do recurso ${resId}`, false),
+        shortLabel: this.sanitizeText(r.shortLabel, 12, `Sigla do recurso ${resId}`, false),
+        defaultMax,
+        min,
+        max
+      };
+      if (r.recharge !== undefined && r.recharge !== null && String(r.recharge).trim() !== '') {
+        res.recharge = this.validateEnum(
+          r.recharge,
+          VALID_RESOURCE_RECHARGES,
+          `Recarga do recurso ${resId}`
+        );
+      }
+      return res;
+    });
+
+    if (!Array.isArray(raw.formulas) || raw.formulas.length > 40) {
+      throw new ValidationError('formulas deve ser uma lista com até 40 fórmulas.');
+    }
+    const formulaKeys = new Set<string>();
+    const formulas: SystemFormulaDef[] = raw.formulas.map((item, idx) => {
+      this.assertObject(item, `Fórmula #${idx + 1}`);
+      const f = item as Record<string, unknown>;
+      const key = this.validateSystemSchemaId(f.key, `Chave da fórmula #${idx + 1}`);
+      if (formulaKeys.has(key)) {
+        throw new ValidationError(`Chave de fórmula duplicada: ${key}.`);
+      }
+      formulaKeys.add(key);
+      return {
+        key,
+        label: this.sanitizeText(f.label, 80, `Rótulo da fórmula ${key}`, false),
+        expression: this.validateSafeFormulaExpression(f.expression, `Expressão de ${key}`)
+      };
+    });
+
+    return {
+      id,
+      name,
+      version,
+      attributes,
+      savingThrows,
+      skills,
+      resources,
+      formulas
+    };
+  }
+
+  public validatePluginManifest(input: unknown): {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+    type: PluginManifestType;
+    systemSchema?: SystemSchemaInput;
+    items: Record<string, unknown>[];
+  } {
+    this.assertObject(input, 'Manifesto do plugin');
+    const raw = input as Record<string, unknown>;
+    const id = this.validateSystemSchemaId(raw.id, 'ID do plugin');
+    const name = this.sanitizeText(raw.name, 120, 'Nome do plugin', false);
+    const version = this.sanitizeText(raw.version ?? '1.0.0', 40, 'Versão do plugin', false);
+    const author = this.sanitizeText(raw.author ?? 'Comunidade', 80, 'Autor do plugin', true) || 'Comunidade';
+    const description = this.sanitizeText(raw.description ?? '', 500, 'Descrição do plugin', true);
+    const type = this.validateEnum(raw.type, VALID_PLUGIN_TYPES, 'Tipo do plugin');
+
+    if (type === 'system_schema') {
+      const schemaPayload = raw.system ?? raw.data ?? raw.schema;
+      const systemSchema = this.validateSystemSchemaInput(schemaPayload);
+      return {
+        id,
+        name,
+        version,
+        author,
+        description,
+        type,
+        systemSchema,
+        items: []
+      };
+    }
+
+    if (!Array.isArray(raw.items) || raw.items.length === 0 || raw.items.length > 500) {
+      throw new ValidationError(`Plugin do tipo "${type}" deve conter entre 1 e 500 itens em "items".`);
+    }
+
+    const items = raw.items.map((entry, idx) => {
+      this.assertObject(entry, `Item #${idx + 1} do plugin ${id}`);
+      return entry as Record<string, unknown>;
+    });
+
+    return {
+      id,
+      name,
+      version,
+      author,
+      description,
+      type,
+      items
+    };
+  }
+
+  private validateAttrLinkedList(
+    rawList: unknown,
+    validAttrIds: Set<string>,
+    label: string,
+    maxCount: number
+  ): Array<{ id: string; label: string; attributeId: string }> {
+    if (!Array.isArray(rawList) || rawList.length > maxCount) {
+      throw new ValidationError(`${label}s deve ser uma lista com até ${maxCount} itens.`);
+    }
+    const seen = new Set<string>();
+    return rawList.map((item, idx) => {
+      this.assertObject(item, `${label} #${idx + 1}`);
+      const obj = item as Record<string, unknown>;
+      const id = this.validateSystemSchemaId(obj.id, `ID de ${label} #${idx + 1}`);
+      if (seen.has(id)) {
+        throw new ValidationError(`ID duplicado em ${label}: ${id}.`);
+      }
+      seen.add(id);
+      const attrId = this.validateSystemSchemaId(obj.attributeId, `attributeId de ${label} ${id}`);
+      if (!validAttrIds.has(attrId)) {
+        throw new ValidationError(
+          `${label} "${id}" referencia atributo inexistente: "${attrId}".`
+        );
+      }
+      return {
+        id,
+        label: this.sanitizeText(obj.label, 60, `Nome de ${label} ${id}`, false),
+        attributeId: attrId
+      };
+    });
   }
 
   public validateApiIntegrationsUpdateInput(input: unknown): ApiIntegrationsUpdateInput {

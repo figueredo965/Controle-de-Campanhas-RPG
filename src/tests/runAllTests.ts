@@ -20,8 +20,11 @@ import { ApiConfigService, SecretCryptoAdapter } from '../services/ApiConfigServ
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
+import { PluginLoaderService } from '../services/PluginLoaderService';
+import { SystemSchemaService } from '../services/SystemSchemaService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
+import { BUILT_IN_SYSTEM_SCHEMAS } from '../systems/builtInSystems';
 import { DndRulesHelper } from '../shared/DndRulesHelper';
 import { IPC_CHANNELS } from '../shared/ipcChannels';
 import { IpcResult, UserDTO } from '../shared/types';
@@ -925,6 +928,129 @@ async function testSrdOfflineCache(): Promise<void> {
   console.log('[TEST OK] DndRulesApiService (novas categorias races/classes/features e fallback offline)');
 }
 
+async function testSystemSchemasAndPlugins(): Promise<void> {
+  const validator = new ValidationService();
+
+  // 1. Todos os 6 templates oficiais devem passar na validação estrita
+  assert.strictEqual(BUILT_IN_SYSTEM_SCHEMAS.length, 6);
+  const expectedIds = [
+    'dnd-5e-2014',
+    'dnd-5e-2024',
+    'tormenta20',
+    'ordem-paranormal',
+    'vampire-v5',
+    'daggerheart'
+  ];
+  for (const id of expectedIds) {
+    const schema = BUILT_IN_SYSTEM_SCHEMAS.find((s) => s.id === id);
+    assert(schema, `Template oficial ausente: ${id}`);
+    const validated = validator.validateSystemSchemaInput(schema);
+    assert.strictEqual(validated.id, id);
+  }
+
+  // 2. Rejeita tentativa de código executável em fórmula e referência de atributo inválida
+  assert.throws(
+    () => validator.validateSafeFormulaExpression('eval("process.exit(1)")'),
+    ValidationError
+  );
+  assert.throws(
+    () => validator.validateSafeFormulaExpression('1d20 + attr; drop table'),
+    ValidationError
+  );
+  assert.throws(
+    () =>
+      validator.validateSystemSchemaInput({
+        id: 'bad-system',
+        name: 'Sistema Inválido',
+        version: '1.0',
+        attributes: [{ id: 'for', label: 'Força', shortLabel: 'FOR', min: 1, max: 20, defaultValue: 10 }],
+        savingThrows: [],
+        skills: [{ id: 'voo', label: 'Voo', attributeId: 'inexistente' }],
+        resources: [],
+        formulas: []
+      }),
+    ValidationError
+  );
+
+  // 3. PluginLoaderService (carrega pacote Tagmar válido + rejeita JSON malformado/inválido sem derrubar)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-plugins-'));
+  try {
+    const tagmarPlugin = {
+      id: 'tagmar-community',
+      name: 'Tagmar RPG',
+      version: '3.0',
+      author: 'Comunidade BR',
+      description: 'Adaptação declarativa de Tagmar',
+      type: 'system_schema',
+      system: {
+        id: 'tagmar',
+        name: 'Tagmar',
+        version: '3.0',
+        attributes: [
+          { id: 'int', label: 'Intelecto', shortLabel: 'INT', min: -3, max: 10, defaultValue: 0 },
+          { id: 'for', label: 'Força', shortLabel: 'FOR', min: -3, max: 10, defaultValue: 0 }
+        ],
+        savingThrows: [],
+        skills: [{ id: 'espada', label: 'Espada', attributeId: 'for' }],
+        resources: [{ id: 'ef', label: 'Energia Física', shortLabel: 'EF', defaultMax: 15, min: 0, max: 999 }],
+        formulas: [{ key: 'resolucao', label: 'Resolução', expression: '1d20 + attr' }]
+      }
+    };
+    const randomTablePlugin = {
+      id: 'taverna-rumores',
+      name: 'Rumores de Taverna',
+      version: '1.0',
+      author: 'Mestre',
+      type: 'random_table',
+      items: [{ roll: 1, text: 'Um dragão dorme sob o moinho.' }]
+    };
+    fs.writeFileSync(path.join(tmpDir, 'tagmar.json'), JSON.stringify(tagmarPlugin), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'rumores.json'), JSON.stringify(randomTablePlugin), 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'quebrado.json'), '{ invalid json', 'utf8');
+    fs.writeFileSync(path.join(tmpDir, 'invalido.json'), JSON.stringify({ id: 'x', type: 'desconhecido' }), 'utf8');
+
+    const loader = new PluginLoaderService({ pluginsDir: tmpDir, validationService: validator });
+    const catalog = loader.reload();
+    assert.strictEqual(catalog.plugins.length, 2);
+    assert.strictEqual(catalog.errors.length, 2);
+    assert.strictEqual(loader.getItemsByType('random_table').length, 1);
+
+    // 4. SystemSchemaService: combina built-ins + plugin + CRUD/duplicação local
+    const fallbackPath = path.join(tmpDir, 'custom-systems.json');
+    const systemService = new SystemSchemaService({
+      pluginLoader: loader,
+      validationService: validator,
+      localFallbackFilePath: fallbackPath
+    });
+
+    const initialList = await systemService.listAll();
+    assert.strictEqual(initialList.length, 7); // 6 oficiais + 1 Tagmar plugin
+
+    await assert.rejects(() => systemService.delete('dnd-5e-2014'), ValidationError);
+    await assert.rejects(
+      () => systemService.update('tagmar', tagmarPlugin.system),
+      ValidationError
+    );
+
+    const duplicated = await systemService.duplicate(1, 'tormenta20', 'tormenta-mesa', 'Tormenta da Mesa');
+    assert.strictEqual(duplicated.id, 'tormenta-mesa');
+    assert.strictEqual(duplicated.source, 'custom');
+
+    const updated = await systemService.update('tormenta-mesa', {
+      ...duplicated,
+      name: 'Tormenta Homebrew v2'
+    });
+    assert.strictEqual(updated.name, 'Tormenta Homebrew v2');
+
+    const deleted = await systemService.delete('tormenta-mesa');
+    assert.strictEqual(deleted, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log('[TEST OK] SystemSchema (6 templates oficiais, CRUD/duplicação) e PluginLoaderService (Tagmar + rejeição segura)');
+}
+
 async function testIpcControllerSecurity(): Promise<void> {
   // Stub leve de 'electron' no cache do Module para testar IpcController real fora do processo Electron
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1032,6 +1158,8 @@ async function testIpcControllerSecurity(): Promise<void> {
           DndRulesHelper.convertCoins(pp, gp, ep, sp, cp)
       } as never,
       freesoundApiService: new FreesoundApiService(''),
+      systemSchemaService: new SystemSchemaService({ validationService: new ValidationService() }),
+      pluginLoaderService: new PluginLoaderService({ pluginsDir: path.join(os.tmpdir(), 'ipc-plugins-test') }),
       allowedEntryFilePath: fakeEntryPath
     });
 
@@ -1044,10 +1172,25 @@ async function testIpcControllerSecurity(): Promise<void> {
     assert.strictEqual(forgedRes.success, false);
     assert(forgedRes.error?.includes('não autorizada'));
 
-    // 2. PLAYER não acessa rotas restritas ao DM
+    // 2. PLAYER não acessa rotas restritas ao DM (incl. sistemas próprios e plugins)
     const dmBlocked = await handlers.get(IPC_CHANNELS.API_CONFIG_GET)!(validEvent);
     assert.strictEqual(dmBlocked.success, false);
     assert(dmBlocked.error?.includes('Mestre'));
+
+    const sysListPlayer = await handlers.get(IPC_CHANNELS.SYSTEM_SCHEMA_LIST)!(validEvent);
+    assert.strictEqual(sysListPlayer.success, true);
+    assert.strictEqual((sysListPlayer.data as unknown[]).length, 6);
+
+    const sysCreateBlocked = await handlers.get(IPC_CHANNELS.SYSTEM_SCHEMA_CREATE)!(
+      validEvent,
+      BUILT_IN_SYSTEM_SCHEMAS[0]
+    );
+    assert.strictEqual(sysCreateBlocked.success, false);
+    assert(sysCreateBlocked.error?.includes('Mestre'));
+
+    const pluginImportBlocked = await handlers.get(IPC_CHANNELS.PLUGIN_IMPORT_JSON)!(validEvent);
+    assert.strictEqual(pluginImportBlocked.success, false);
+    assert(pluginImportBlocked.error?.includes('Mestre'));
 
     // 3. PLAYER não recebe callmebotApiKey de colegas
     const playersRes = await handlers.get(IPC_CHANNELS.CAMPAIGN_PLAYERS_LIST)!(validEvent, 1);
@@ -1155,7 +1298,7 @@ async function testDatabaseConnectivity(): Promise<void> {
 }
 
 async function runAll(): Promise<void> {
-  console.log('=== Executando Suíte Completa de Testes (Sprint 1 — Especificação) ===');
+  console.log('=== Executando Suíte Completa de Testes (Sprint 2 — Multi-Sistema & Plugins) ===');
   testDnd5eRules();
   testDomainModels();
   testValidationSecurity();
@@ -1163,9 +1306,14 @@ async function runAll(): Promise<void> {
   await testAuthRateLimitAndExpiration();
   testApiConfigSecurity();
   await testSrdOfflineCache();
+  await testSystemSchemasAndPlugins();
   await testIpcControllerSecurity();
   testBuildArtifactsPresence();
-  await testDatabaseConnectivity();
+  if (process.env.SKIP_DB_TEST === '1') {
+    console.log('[TEST SKIP] Conectividade MySQL remoto ignorada via SKIP_DB_TEST=1');
+  } else {
+    await testDatabaseConnectivity();
+  }
   console.log('=== TODOS OS TESTES PASSARAM COM SUCESSO! ===');
 }
 

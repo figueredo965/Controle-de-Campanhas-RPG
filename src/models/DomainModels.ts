@@ -12,6 +12,13 @@ import {
   PlayerDTO,
   SessionDTO,
   SessionStatus,
+  SystemAttributeDef,
+  SystemFormulaDef,
+  SystemResourceDef,
+  SystemSavingThrowDef,
+  SystemSchemaDTO,
+  SystemSchemaSource,
+  SystemSkillDef,
   UserDTO,
   UserRole,
   VttGridType,
@@ -164,22 +171,26 @@ export class CampaignModel {
   private readonly _userId: number;
   private readonly _name: string;
   private readonly _description: string;
+  private readonly _systemId: string | null;
   private readonly _systemVersion: string;
   private readonly _status: CampaignStatus;
   private readonly _nextSessionAt: string | null;
   private readonly _playerCount?: number;
   private readonly _createdAt: string;
+  private readonly _updatedAt?: string;
 
   public constructor(data: CampaignDTO) {
     this._id = data.id;
     this._userId = data.userId;
     this._name = data.name;
     this._description = data.description;
+    this._systemId = data.systemId ?? null;
     this._systemVersion = data.systemVersion;
     this._status = data.status;
     this._nextSessionAt = data.nextSessionAt;
     this._playerCount = data.playerCount;
     this._createdAt = data.createdAt;
+    this._updatedAt = data.updatedAt;
   }
 
   public get id(): number {
@@ -196,6 +207,10 @@ export class CampaignModel {
 
   public get description(): string {
     return this._description;
+  }
+
+  public get systemId(): string | null {
+    return this._systemId;
   }
 
   public get systemVersion(): string {
@@ -238,6 +253,7 @@ export class CampaignModel {
       userId: this._userId,
       name: this._name,
       description: this._description,
+      systemId: this._systemId,
       systemVersion: this._systemVersion,
       status: this._status,
       nextSessionAt: this._nextSessionAt,
@@ -246,6 +262,9 @@ export class CampaignModel {
 
     if (this._playerCount !== undefined) {
       dto.playerCount = this._playerCount;
+    }
+    if (this._updatedAt !== undefined) {
+      dto.updatedAt = this._updatedAt;
     }
 
     return dto;
@@ -1103,5 +1122,86 @@ export class VttTokenModel {
     }
 
     return dto;
+  }
+}
+
+/**
+ * Modelo de domínio para um sistema de RPG declarativo (SystemSchema).
+ */
+export class SystemSchemaModel {
+  private readonly _id: string;
+  private readonly _userId: number | null;
+  private readonly _name: string;
+  private readonly _version: string;
+  private readonly _attributes: SystemAttributeDef[];
+  private readonly _savingThrows: SystemSavingThrowDef[];
+  private readonly _skills: SystemSkillDef[];
+  private readonly _resources: SystemResourceDef[];
+  private readonly _formulas: SystemFormulaDef[];
+  private readonly _isBuiltIn: boolean;
+  private readonly _source: SystemSchemaSource;
+  private readonly _createdAt?: string;
+  private readonly _updatedAt?: string;
+
+  public constructor(data: SystemSchemaDTO) {
+    this._id = data.id;
+    this._userId = data.userId ?? null;
+    this._name = data.name;
+    this._version = data.version;
+    this._attributes = data.attributes.map((a) => ({ ...a }));
+    this._savingThrows = data.savingThrows.map((s) => ({ ...s }));
+    this._skills = data.skills.map((k) => ({ ...k }));
+    this._resources = data.resources.map((r) => ({ ...r }));
+    this._formulas = data.formulas.map((f) => ({ ...f }));
+    this._isBuiltIn = Boolean(data.isBuiltIn);
+    this._source = data.source;
+    this._createdAt = data.createdAt;
+    this._updatedAt = data.updatedAt;
+  }
+
+  public get id(): string {
+    return this._id;
+  }
+
+  public get name(): string {
+    return this._name;
+  }
+
+  public get version(): string {
+    return this._version;
+  }
+
+  public get isBuiltIn(): boolean {
+    return this._isBuiltIn;
+  }
+
+  public get source(): SystemSchemaSource {
+    return this._source;
+  }
+
+  public get attributeCount(): number {
+    return this._attributes.length;
+  }
+
+  public get skillCount(): number {
+    return this._skills.length;
+  }
+
+  public toDTO(): SystemSchemaDTO {
+    return {
+      id: this._id,
+      userId: this._userId,
+      name: this._name,
+      version: this._version,
+      attributes: this._attributes.map((a) => ({ ...a })),
+      savingThrows: this._savingThrows.map((s) => ({ ...s })),
+      skills: this._skills.map((k) => ({ ...k })),
+      resources: this._resources.map((r) => ({ ...r })),
+      formulas: this._formulas.map((f) => ({ ...f })),
+      isBuiltIn: this._isBuiltIn,
+      source: this._source,
+      ...(this._createdAt !== undefined ? { createdAt: this._createdAt } : {}),
+      ...(this._updatedAt !== undefined ? { updatedAt: this._updatedAt } : {})
+    };
   }
 }

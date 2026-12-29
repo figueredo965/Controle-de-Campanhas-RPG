@@ -47,6 +47,7 @@ export interface CampaignDTO {
   userId: number;
   name: string;
   description: string;
+  systemId?: string | null;
   systemVersion: string;
   status: CampaignStatus;
   nextSessionAt: string | null;
@@ -58,6 +59,7 @@ export interface CampaignDTO {
 export interface CampaignInput {
   name: string;
   description: string;
+  systemId?: string | null;
   systemVersion: string;
   status: CampaignStatus;
   nextSessionAt: string | null;
@@ -468,4 +470,97 @@ export interface ApiIntegrationsUpdateInput {
   freesoundApiKey?: string;
   whatsapp?: Partial<WhatsAppConfig>;
   translationContactEmail?: string;
+}
+
+// ============================================================
+// Sprint 2 — Motor Multi-Sistema (SystemSchema) & Plugins JSON
+// ============================================================
+
+export type SystemSchemaSource = 'builtin' | 'custom' | 'plugin';
+
+export interface SystemAttributeDef {
+  id: string;
+  label: string;
+  shortLabel: string;
+  min: number;
+  max: number;
+  defaultValue: number;
+  modifierFormula?: string;
+}
+
+export interface SystemSavingThrowDef {
+  id: string;
+  label: string;
+  attributeId: string;
+}
+
+export interface SystemSkillDef {
+  id: string;
+  label: string;
+  attributeId: string;
+}
+
+export interface SystemResourceDef {
+  id: string;
+  label: string;
+  shortLabel: string;
+  defaultMax: number;
+  min: number;
+  max: number;
+  recharge?: 'short_rest' | 'long_rest' | 'session' | 'manual';
+}
+
+export interface SystemFormulaDef {
+  key: string;
+  label: string;
+  expression: string;
+}
+
+export interface SystemSchemaInput {
+  id: string;
+  name: string;
+  version: string;
+  attributes: SystemAttributeDef[];
+  savingThrows: SystemSavingThrowDef[];
+  skills: SystemSkillDef[];
+  resources: SystemResourceDef[];
+  formulas: SystemFormulaDef[];
+}
+
+export interface SystemSchemaDTO extends SystemSchemaInput {
+  userId?: number | null;
+  isBuiltIn: boolean;
+  source: SystemSchemaSource;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PluginManifestType =
+  | 'system_schema'
+  | 'bestiary'
+  | 'handout_template'
+  | 'map_template'
+  | 'random_table';
+
+export interface LoadedPluginDTO {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  type: PluginManifestType;
+  fileName: string;
+  systemSchemaId?: string;
+  itemCount: number;
+}
+
+export interface PluginLoadErrorDTO {
+  fileName: string;
+  error: string;
+}
+
+export interface PluginCatalogDTO {
+  pluginsDir: string;
+  plugins: LoadedPluginDTO[];
+  errors: PluginLoadErrorDTO[];
 }

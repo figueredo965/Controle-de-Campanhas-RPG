@@ -3,6 +3,9 @@ import type {
   CampaignDTO,
   CampaignInput,
   CampaignStatus,
+  PluginCatalogDTO,
+  SystemSchemaDTO,
+  SystemSchemaInput,
   UserDTO,
   WhatsAppProvider
 } from '../../shared/types';
@@ -40,6 +43,13 @@ export class SettingsView {
   private editingCampaignId: number | null = null;
   private showCampaignForm = false;
   private integrationsConfig: ApiIntegrationsConfigDTO | null = null;
+  private systems: SystemSchemaDTO[] = [];
+  private pluginCatalog: PluginCatalogDTO | null = null;
+  private showSystemEditor = false;
+  private editingSystemId: string | null = null;
+  private systemEditorMode: 'visual' | 'json' = 'visual';
+  private draftSystem: SystemSchemaInput | null = null;
+  private duplicatingSystem: SystemSchemaDTO | null = null;
   private lastState: SettingsViewState | null = null;
 
   constructor(api: ApiClient, callbacks: SettingsViewCallbacks) {
@@ -62,11 +72,22 @@ export class SettingsView {
     this.lastState = state;
     const isDm = state.currentUser.role === 'DM';
 
+    try {
+      this.systems = await this.api.listSystemSchemas();
+    } catch {
+      this.systems = [];
+    }
+
     if (isDm) {
       try {
         this.integrationsConfig = await this.api.getIntegrationsConfig();
       } catch {
         this.integrationsConfig = null;
+      }
+      try {
+        this.pluginCatalog = await this.api.listPlugins();
+      } catch {
+        this.pluginCatalog = null;
       }
     }
 
@@ -114,7 +135,9 @@ export class SettingsView {
     const rightCol = DomHelper.createElement('div', { className: 'col-12 col-xl-5 vstack gap-4' });
 
     leftCol.appendChild(this.buildCampaignsManagementCard(state, isDm));
+    leftCol.appendChild(this.buildSystemSchemasCard(isDm));
     if (isDm) {
+      leftCol.appendChild(this.buildPluginsCard());
       leftCol.appendChild(this.buildApiIntegrationsCard());
     }
 
@@ -270,7 +293,34 @@ export class SettingsView {
       className: 'form-control form-control-sm',
       attrs: { type: 'text', required: 'true', maxlength: '60' }
     });
-    systemIn.value = editing?.systemVersion ?? 'D&D 5e';
+    systemIn.value = editing?.systemVersion ?? 'D&D 5e (2014)';
+
+    const systemSchemaSelect = DomHelper.createElement('select', {
+      className: 'form-select form-select-sm'
+    });
+    const customOpt = DomHelper.createElement('option', {
+      text: 'Texto livre / Personalizado',
+      attrs: { value: '' }
+    });
+    systemSchemaSelect.appendChild(customOpt);
+    for (const sys of this.systems) {
+      const sourceTag =
+        sys.source === 'builtin' ? 'Oficial' : sys.source === 'plugin' ? 'Plugin' : 'Próprio';
+      const opt = DomHelper.createElement('option', {
+        text: `${sys.name} (${sourceTag})`,
+        attrs: { value: sys.id }
+      });
+      if ((editing?.systemId ?? 'dnd-5e-2014') === sys.id) {
+        opt.selected = true;
+      }
+      systemSchemaSelect.appendChild(opt);
+    }
+    systemSchemaSelect.addEventListener('change', () => {
+      const selected = this.systems.find((s) => s.id === systemSchemaSelect.value);
+      if (selected) {
+        systemIn.value = selected.name;
+      }
+    });
 
     const statusSelect = DomHelper.createElement('select', { className: 'form-select form-select-sm' });
     for (const status of ['PLANEJAMENTO', 'ATIVA', 'PAUSADA', 'CONCLUIDA'] as CampaignStatus[]) {
@@ -304,7 +354,8 @@ export class SettingsView {
 
     form.append(
       wrap('Nome da Campanha', nameIn, 'col-12 col-md-6'),
-      wrap('Sistema / Edição', systemIn, 'col-12 col-md-6'),
+      wrap('Sistema (Multi-Sistema)', systemSchemaSelect, 'col-12 col-md-6'),
+      wrap('Rótulo / Edição exibida', systemIn, 'col-12 col-md-6'),
       wrap('Status', statusSelect, 'col-12 col-md-6'),
       wrap('Próxima Sessão (Opcional)', nextIn, 'col-12 col-md-6'),
       wrap('Descrição / Ambientação', descIn, 'col-12')
@@ -338,6 +389,7 @@ export class SettingsView {
       event.preventDefault();
       void this.handleSaveCampaign({
         name: nameIn.value,
+        systemId: systemSchemaSelect.value || null,
         systemVersion: systemIn.value,
         status: statusSelect.value as CampaignStatus,
         nextSessionAt: nextIn.value ? new Date(nextIn.value).toISOString() : null,
@@ -714,6 +766,615 @@ export class SettingsView {
 
     card.appendChild(list);
     return card;
+  }
+
+  private createBlankSystemDraft(): SystemSchemaInput {
+    return {
+      id: 'meu-sistema-rpg',
+      name: 'Meu Sistema RPG',
+      version: '1.0',
+      attributes: [
+        { id: 'for', label: 'Força', shortLabel: 'FOR', min: 1, max: 20, defaultValue: 10 },
+        { id: 'des', label: 'Destreza', shortLabel: 'DES', min: 1, max: 20, defaultValue: 10 }
+      ],
+      savingThrows: [],
+      skills: [{ id: 'atletismo', label: 'Atletismo', attributeId: 'for' }],
+      resources: [
+        { id: 'pv', label: 'Pontos de Vida', shortLabel: 'PV', defaultMax: 10, min: 0, max: 9999, recharge: 'long_rest' }
+      ],
+      formulas: [{ key: 'roll_check', label: 'Teste Padrão', expression: '1d20 + attr' }]
+    };
+  }
+
+  private buildSystemSchemasCard(isDm: boolean): HTMLElement {
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    const headerActions: HTMLElement[] = [];
+    if (isDm) {
+      const newBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        children: [
+          DomHelper.icon(this.showSystemEditor ? 'bi-x-lg' : 'bi-plus-lg', 'me-1'),
+          this.showSystemEditor ? 'Fechar Construtor' : 'Novo Sistema'
+        ]
+      });
+      newBtn.addEventListener('click', () => {
+        this.showSystemEditor = !this.showSystemEditor;
+        this.duplicatingSystem = null;
+        if (this.showSystemEditor) {
+          this.editingSystemId = null;
+          this.systemEditorMode = 'visual';
+          this.draftSystem = this.createBlankSystemDraft();
+        }
+        if (this.lastState) {
+          void this.render(this.lastState);
+        }
+      });
+      headerActions.push(newBtn);
+    }
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-journal-code'), 'Sistemas de RPG (Multi-Sistema)']
+          }),
+          DomHelper.createElement('div', {
+            className: 'd-flex align-items-center gap-2',
+            children: [
+              DomHelper.createElement('span', {
+                className: 'vtt-badge vtt-badge-neutral',
+                text: `${this.systems.length} sistema(s)`
+              }),
+              ...headerActions
+            ]
+          })
+        ]
+      })
+    );
+
+    if (isDm && this.duplicatingSystem) {
+      card.appendChild(this.buildDuplicateSystemBox(this.duplicatingSystem));
+    }
+
+    if (isDm && this.showSystemEditor && this.draftSystem) {
+      card.appendChild(this.buildSystemEditorBox(this.draftSystem));
+    }
+
+    if (this.systems.length === 0) {
+      card.appendChild(
+        DomHelper.createEmptyState(
+          'bi-journal-code',
+          'Nenhum sistema disponível',
+          'Verifique a conexão com o processo principal ou recarregue os plugins.'
+        )
+      );
+      return card;
+    }
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+    for (const sys of this.systems) {
+      const badgeClass =
+        sys.source === 'builtin'
+          ? 'vtt-badge vtt-badge-gold'
+          : sys.source === 'plugin'
+            ? 'vtt-badge vtt-badge-info'
+            : 'vtt-badge vtt-badge-success';
+      const badgeLabel =
+        sys.source === 'builtin' ? 'Oficial' : sys.source === 'plugin' ? 'Plugin' : 'Próprio';
+
+      const row = DomHelper.createElement('div', {
+        className: 'vtt-subcard p-3 d-flex flex-wrap justify-content-between align-items-center gap-2'
+      });
+
+      row.appendChild(
+        DomHelper.createElement('div', {
+          className: 'min-w-0',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'd-flex align-items-center gap-2 flex-wrap',
+              children: [
+                DomHelper.createElement('strong', { className: 'small', text: sys.name }),
+                DomHelper.createElement('span', { className: badgeClass, text: badgeLabel })
+              ]
+            }),
+            DomHelper.createElement('div', {
+              className: 'xsmall vtt-muted',
+              text: `ID: ${sys.id} • v${sys.version} • ${sys.attributes.length} atrib. • ${sys.skills.length} períc. • ${sys.resources.length} rec.`
+            })
+          ]
+        })
+      );
+
+      if (isDm) {
+        const actions = DomHelper.createElement('div', { className: 'd-flex flex-wrap gap-1' });
+        const dupBtn = DomHelper.createElement('button', {
+          className: 'btn btn-vtt-outline btn-sm xsmall',
+          attrs: { type: 'button', title: 'Duplicar sistema para personalizar' },
+          children: [DomHelper.icon('bi-files', 'me-1'), 'Duplicar']
+        });
+        dupBtn.addEventListener('click', () => {
+          this.duplicatingSystem = sys;
+          this.showSystemEditor = false;
+          if (this.lastState) {
+            void this.render(this.lastState);
+          }
+        });
+        actions.appendChild(dupBtn);
+
+        if (!sys.isBuiltIn && sys.source === 'custom') {
+          const editBtn = DomHelper.createElement('button', {
+            className: 'btn btn-vtt-outline btn-sm xsmall',
+            attrs: { type: 'button' },
+            children: [DomHelper.icon('bi-pencil', 'me-1'), 'Editar']
+          });
+          editBtn.addEventListener('click', () => {
+            this.editingSystemId = sys.id;
+            this.showSystemEditor = true;
+            this.duplicatingSystem = null;
+            this.draftSystem = {
+              id: sys.id,
+              name: sys.name,
+              version: sys.version,
+              attributes: sys.attributes.map((a) => ({ ...a })),
+              savingThrows: sys.savingThrows.map((s) => ({ ...s })),
+              skills: sys.skills.map((k) => ({ ...k })),
+              resources: sys.resources.map((r) => ({ ...r })),
+              formulas: sys.formulas.map((f) => ({ ...f }))
+            };
+            if (this.lastState) {
+              void this.render(this.lastState);
+            }
+          });
+
+          const delBtn = DomHelper.createElement('button', {
+            className: 'btn btn-vtt-danger-outline btn-sm xsmall',
+            attrs: { type: 'button' },
+            children: [DomHelper.icon('bi-trash')]
+          });
+          delBtn.addEventListener('click', () => void this.handleDeleteSystem(sys));
+          actions.append(editBtn, delBtn);
+        }
+
+        row.appendChild(actions);
+      }
+
+      list.appendChild(row);
+    }
+
+    card.appendChild(list);
+    return card;
+  }
+
+  private buildDuplicateSystemBox(source: SystemSchemaDTO): HTMLElement {
+    const box = DomHelper.createElement('form', { className: 'vtt-subcard p-3 mb-3 border-warning' });
+    box.appendChild(
+      DomHelper.createElement('div', {
+        className: 'small fw-semibold text-gold mb-2',
+        text: `Duplicar "${source.name}"`
+      })
+    );
+    const idIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '78', placeholder: 'novo-id-slug' }
+    });
+    idIn.value = `${source.id}-custom`;
+
+    const nameIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '120', placeholder: 'Nome do novo sistema' }
+    });
+    nameIn.value = `${source.name} (Custom)`;
+
+    const grid = DomHelper.createElement('div', { className: 'row g-2 mb-2' });
+    const c1 = DomHelper.createElement('div', { className: 'col-12 col-sm-5' });
+    c1.append(DomHelper.createElement('label', { className: 'xsmall vtt-label', text: 'Novo ID (slug)' }), idIn);
+    const c2 = DomHelper.createElement('div', { className: 'col-12 col-sm-7' });
+    c2.append(DomHelper.createElement('label', { className: 'xsmall vtt-label', text: 'Nome' }), nameIn);
+    grid.append(c1, c2);
+    box.appendChild(grid);
+
+    const btns = DomHelper.createElement('div', { className: 'd-flex gap-2' });
+    btns.appendChild(
+      DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'submit' },
+        text: 'Criar Cópia'
+      })
+    );
+    const cancel = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm',
+      attrs: { type: 'button' },
+      text: 'Cancelar'
+    });
+    cancel.addEventListener('click', () => {
+      this.duplicatingSystem = null;
+      if (this.lastState) {
+        void this.render(this.lastState);
+      }
+    });
+    btns.appendChild(cancel);
+    box.appendChild(btns);
+
+    box.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void (async () => {
+        try {
+          await this.api.duplicateSystemSchema(source.id, idIn.value.trim(), nameIn.value.trim());
+          this.duplicatingSystem = null;
+          DomHelper.showToast('Sistema duplicado com sucesso!', 'success');
+          if (this.lastState) {
+            await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao duplicar sistema.', 'danger');
+        }
+      })();
+    });
+
+    return box;
+  }
+
+  private buildSystemEditorBox(draft: SystemSchemaInput): HTMLElement {
+    const box = DomHelper.createElement('div', { className: 'vtt-subcard p-3 mb-3 border-warning' });
+
+    const tabs = DomHelper.createElement('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-3' });
+    tabs.appendChild(
+      DomHelper.createElement('strong', {
+        className: 'small text-gold',
+        text: this.editingSystemId ? `Editando Sistema: ${this.editingSystemId}` : 'Construtor de Sistema Próprio'
+      })
+    );
+    const modeBtns = DomHelper.createElement('div', { className: 'btn-group btn-group-sm' });
+    const visualBtn = DomHelper.createElement('button', {
+      className: `btn ${this.systemEditorMode === 'visual' ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+      attrs: { type: 'button' },
+      text: 'Visual'
+    });
+    const jsonBtn = DomHelper.createElement('button', {
+      className: `btn ${this.systemEditorMode === 'json' ? 'btn-vtt-gold' : 'btn-vtt-outline'}`,
+      attrs: { type: 'button' },
+      text: 'JSON Validado'
+    });
+    visualBtn.addEventListener('click', () => {
+      this.systemEditorMode = 'visual';
+      if (this.lastState) void this.render(this.lastState);
+    });
+    jsonBtn.addEventListener('click', () => {
+      this.systemEditorMode = 'json';
+      if (this.lastState) void this.render(this.lastState);
+    });
+    modeBtns.append(visualBtn, jsonBtn);
+    tabs.appendChild(modeBtns);
+    box.appendChild(tabs);
+
+    if (this.systemEditorMode === 'json') {
+      const jsonArea = DomHelper.createElement('textarea', {
+        className: 'form-control form-control-sm font-monospace xsmall mb-2',
+        attrs: { rows: '14' }
+      });
+      jsonArea.value = JSON.stringify(draft, null, 2);
+      box.appendChild(jsonArea);
+
+      const btns = DomHelper.createElement('div', { className: 'd-flex gap-2' });
+      const saveBtn = DomHelper.createElement('button', {
+        className: 'btn btn-vtt-gold btn-sm',
+        attrs: { type: 'button' },
+        text: 'Validar e Salvar JSON'
+      });
+      saveBtn.addEventListener('click', () => {
+        try {
+          const parsed = JSON.parse(jsonArea.value) as SystemSchemaInput;
+          void this.handleSaveSystem(parsed);
+        } catch {
+          DomHelper.showToast('JSON inválido. Verifique vírgulas e aspas.', 'warning');
+        }
+      });
+      btns.appendChild(saveBtn);
+      box.appendChild(btns);
+      return box;
+    }
+
+    const form = DomHelper.createElement('form', { className: 'vstack gap-2' });
+    const row1 = DomHelper.createElement('div', { className: 'row g-2' });
+
+    const idIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '78' }
+    });
+    idIn.value = draft.id;
+    idIn.readOnly = this.editingSystemId !== null;
+
+    const nameIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '120' }
+    });
+    nameIn.value = draft.name;
+
+    const verIn = DomHelper.createElement('input', {
+      className: 'form-control form-control-sm',
+      attrs: { type: 'text', required: 'true', maxlength: '40' }
+    });
+    verIn.value = draft.version;
+
+    const cId = DomHelper.createElement('div', { className: 'col-12 col-sm-4' });
+    cId.append(DomHelper.createElement('label', { className: 'xsmall vtt-label', text: 'ID (slug)' }), idIn);
+    const cName = DomHelper.createElement('div', { className: 'col-12 col-sm-5' });
+    cName.append(DomHelper.createElement('label', { className: 'xsmall vtt-label', text: 'Nome do Sistema' }), nameIn);
+    const cVer = DomHelper.createElement('div', { className: 'col-12 col-sm-3' });
+    cVer.append(DomHelper.createElement('label', { className: 'xsmall vtt-label', text: 'Versão' }), verIn);
+    row1.append(cId, cName, cVer);
+    form.appendChild(row1);
+
+    const attrsArea = DomHelper.createElement('textarea', {
+      className: 'form-control form-control-sm font-monospace xsmall',
+      attrs: { rows: '3', placeholder: 'id:label:SIGLA:min:max:padrao (um por linha)' }
+    });
+    attrsArea.value = draft.attributes
+      .map((a) => `${a.id}:${a.label}:${a.shortLabel}:${a.min}:${a.max}:${a.defaultValue}`)
+      .join('\n');
+
+    const resArea = DomHelper.createElement('textarea', {
+      className: 'form-control form-control-sm font-monospace xsmall',
+      attrs: { rows: '2', placeholder: 'id:label:SIGLA:padraoMax (um por linha)' }
+    });
+    resArea.value = draft.resources
+      .map((r) => `${r.id}:${r.label}:${r.shortLabel}:${r.defaultMax}`)
+      .join('\n');
+
+    const skillsArea = DomHelper.createElement('textarea', {
+      className: 'form-control form-control-sm font-monospace xsmall',
+      attrs: { rows: '2', placeholder: 'id:label:attributeId (um por linha)' }
+    });
+    skillsArea.value = draft.skills
+      .map((s) => `${s.id}:${s.label}:${s.attributeId}`)
+      .join('\n');
+
+    form.append(
+      DomHelper.createElement('label', { className: 'xsmall vtt-label mb-0', text: 'Atributos (id:Nome:SIGLA:min:max:padrão)' }),
+      attrsArea,
+      DomHelper.createElement('label', { className: 'xsmall vtt-label mb-0', text: 'Recursos (id:Nome:SIGLA:maxPadrão)' }),
+      resArea,
+      DomHelper.createElement('label', { className: 'xsmall vtt-label mb-0', text: 'Perícias (id:Nome:attributeId)' }),
+      skillsArea
+    );
+
+    const saveBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold btn-sm align-self-start mt-1',
+      attrs: { type: 'submit' },
+      text: this.editingSystemId ? 'Salvar Sistema' : 'Criar Sistema'
+    });
+    form.appendChild(saveBtn);
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const attributes = attrsArea.value
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [id, label, shortLabel, min, max, def] = line.split(':').map((p) => p.trim());
+          return {
+            id: id || '',
+            label: label || id || '',
+            shortLabel: shortLabel || (id || '').toUpperCase().slice(0, 3),
+            min: Number(min ?? 0),
+            max: Number(max ?? 20),
+            defaultValue: Number(def ?? 10)
+          };
+        });
+
+      const resources = resArea.value
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [id, label, shortLabel, defaultMax] = line.split(':').map((p) => p.trim());
+          return {
+            id: id || '',
+            label: label || id || '',
+            shortLabel: shortLabel || (id || '').toUpperCase().slice(0, 3),
+            defaultMax: Number(defaultMax ?? 10),
+            min: 0,
+            max: 99999,
+            recharge: 'manual' as const
+          };
+        });
+
+      const skills = skillsArea.value
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [id, label, attributeId] = line.split(':').map((p) => p.trim());
+          return {
+            id: id || '',
+            label: label || id || '',
+            attributeId: attributeId || attributes[0]?.id || 'for'
+          };
+        });
+
+      void this.handleSaveSystem({
+        id: idIn.value.trim(),
+        name: nameIn.value.trim(),
+        version: verIn.value.trim(),
+        attributes,
+        savingThrows: draft.savingThrows,
+        skills,
+        resources,
+        formulas: draft.formulas
+      });
+    });
+
+    box.appendChild(form);
+    return box;
+  }
+
+  private buildPluginsCard(): HTMLElement {
+    const catalog = this.pluginCatalog;
+    const card = DomHelper.createElement('section', { className: 'vtt-card p-3 p-md-4' });
+
+    const importBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-gold-outline btn-sm xsmall',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-upload', 'me-1'), 'Importar .json']
+    });
+    importBtn.addEventListener('click', () => {
+      void (async () => {
+        try {
+          const updated = await this.api.importPluginJson();
+          if (updated) {
+            this.pluginCatalog = updated;
+            DomHelper.showToast('Plugin .json importado e validado!', 'success');
+            if (this.lastState) await this.render(this.lastState);
+          }
+        } catch (error) {
+          DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao importar plugin.', 'danger');
+        }
+      })();
+    });
+
+    const reloadBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm xsmall',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-arrow-clockwise', 'me-1'), 'Recarregar']
+    });
+    reloadBtn.addEventListener('click', () => {
+      void (async () => {
+        try {
+          this.pluginCatalog = await this.api.reloadPlugins();
+          DomHelper.showToast('Catálogo de plugins recarregado.', 'info');
+          if (this.lastState) await this.render(this.lastState);
+        } catch (error) {
+          DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao recarregar plugins.', 'danger');
+        }
+      })();
+    });
+
+    const folderBtn = DomHelper.createElement('button', {
+      className: 'btn btn-vtt-outline btn-sm xsmall',
+      attrs: { type: 'button' },
+      children: [DomHelper.icon('bi-folder2-open', 'me-1'), 'Pasta']
+    });
+    folderBtn.addEventListener('click', () => {
+      void this.api.openPluginsFolder().catch((error) => {
+        DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao abrir pasta.', 'danger');
+      });
+    });
+
+    card.appendChild(
+      DomHelper.createElement('div', {
+        className: 'vtt-card-header',
+        children: [
+          DomHelper.createElement('h3', {
+            className: 'h6 vtt-title text-gold mb-0 d-flex align-items-center gap-2',
+            children: [DomHelper.icon('bi-plug-fill'), 'Plugins / Homebrew (.json)']
+          }),
+          DomHelper.createElement('div', {
+            className: 'd-flex flex-wrap gap-1',
+            children: [importBtn, reloadBtn, folderBtn]
+          })
+        ]
+      })
+    );
+
+    if (catalog?.pluginsDir) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'xsmall vtt-muted mb-2 text-truncate',
+          text: `Diretório seguro: ${catalog.pluginsDir}`
+        })
+      );
+    }
+
+    if (catalog && catalog.errors.length > 0) {
+      for (const err of catalog.errors) {
+        card.appendChild(
+          DomHelper.createElement('div', {
+            className: 'alert vtt-alert-danger py-2 px-3 xsmall mb-2',
+            text: `${err.fileName}: ${err.error}`
+          })
+        );
+      }
+    }
+
+    if (!catalog || catalog.plugins.length === 0) {
+      card.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-3 xsmall vtt-muted text-center',
+          text: 'Nenhum plugin .json instalado. Suporta sistemas, bestiários, templates de handouts, mapas e tabelas aleatórias.'
+        })
+      );
+      return card;
+    }
+
+    const list = DomHelper.createElement('div', { className: 'vstack gap-2' });
+    for (const p of catalog.plugins) {
+      list.appendChild(
+        DomHelper.createElement('div', {
+          className: 'vtt-subcard p-2 px-3 d-flex justify-content-between align-items-center gap-2',
+          children: [
+            DomHelper.createElement('div', {
+              className: 'min-w-0',
+              children: [
+                DomHelper.createElement('div', {
+                  className: 'small fw-semibold text-truncate',
+                  text: `${p.name} v${p.version}`
+                }),
+                DomHelper.createElement('div', {
+                  className: 'xsmall vtt-muted text-truncate',
+                  text: `${p.author} • ${p.fileName} • ${p.itemCount} item(ns)`
+                })
+              ]
+            }),
+            DomHelper.createElement('span', {
+              className: 'vtt-badge vtt-badge-info flex-shrink-0',
+              text: p.type
+            })
+          ]
+        })
+      );
+    }
+    card.appendChild(list);
+    return card;
+  }
+
+  private async handleSaveSystem(input: SystemSchemaInput): Promise<void> {
+    try {
+      if (this.editingSystemId) {
+        await this.api.updateSystemSchema(this.editingSystemId, input);
+        DomHelper.showToast('Sistema atualizado com sucesso!', 'success');
+      } else {
+        await this.api.createSystemSchema(input);
+        DomHelper.showToast('Novo sistema criado com sucesso!', 'success');
+      }
+      this.showSystemEditor = false;
+      this.editingSystemId = null;
+      this.draftSystem = null;
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao salvar sistema.', 'danger');
+    }
+  }
+
+  private async handleDeleteSystem(sys: SystemSchemaDTO): Promise<void> {
+    if (!window.confirm(`Excluir o sistema personalizado "${sys.name}"?`)) {
+      return;
+    }
+    try {
+      await this.api.deleteSystemSchema(sys.id);
+      DomHelper.showToast('Sistema personalizado excluído.', 'info');
+      if (this.lastState) {
+        await this.render(this.lastState);
+      }
+    } catch (error) {
+      DomHelper.showToast(error instanceof Error ? error.message : 'Erro ao excluir sistema.', 'danger');
+    }
   }
 
   private async handleSaveCampaign(input: CampaignInput): Promise<void> {

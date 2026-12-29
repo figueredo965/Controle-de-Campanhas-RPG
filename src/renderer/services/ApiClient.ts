@@ -26,9 +26,12 @@ import type {
   NotificationLogDTO,
   PlayerDTO,
   PlayerInput,
+  PluginCatalogDTO,
   RegisterInput,
   SessionDTO,
   SessionInput,
+  SystemSchemaDTO,
+  SystemSchemaInput,
   TranslationResult,
   UserDTO,
   VttAssetCategory,
@@ -429,6 +432,81 @@ export class ApiClient {
     return this.unwrap(
       await this.bridge.vtt.importImageAsset(category),
       'Falha ao importar imagem para o Tabletop.'
+    );
+  }
+
+  // Multi-Sistema (SystemSchema) & Plugins JSON
+  public async listSystemSchemas(): Promise<SystemSchemaDTO[]> {
+    return this.unwrap(
+      await this.bridge.systems.list(),
+      'Falha ao listar sistemas de RPG.'
+    );
+  }
+
+  public async getSystemSchema(id: string): Promise<SystemSchemaDTO> {
+    return this.unwrap(
+      await this.bridge.systems.get(id),
+      'Falha ao carregar esquema do sistema.'
+    );
+  }
+
+  public async createSystemSchema(input: SystemSchemaInput): Promise<SystemSchemaDTO> {
+    return this.unwrap(
+      await this.bridge.systems.create(input),
+      'Falha ao criar sistema personalizado.'
+    );
+  }
+
+  public async updateSystemSchema(id: string, input: SystemSchemaInput): Promise<SystemSchemaDTO> {
+    return this.unwrap(
+      await this.bridge.systems.update(id, input),
+      'Falha ao atualizar sistema personalizado.'
+    );
+  }
+
+  public async deleteSystemSchema(id: string): Promise<void> {
+    this.unwrap(
+      await this.bridge.systems.remove(id),
+      'Falha ao excluir sistema personalizado.'
+    );
+  }
+
+  public async duplicateSystemSchema(
+    sourceId: string,
+    newId: string,
+    newName: string
+  ): Promise<SystemSchemaDTO> {
+    return this.unwrap(
+      await this.bridge.systems.duplicate(sourceId, newId, newName),
+      'Falha ao duplicar sistema.'
+    );
+  }
+
+  public async listPlugins(): Promise<PluginCatalogDTO> {
+    return this.unwrap(
+      await this.bridge.plugins.list(),
+      'Falha ao listar plugins carregados.'
+    );
+  }
+
+  public async reloadPlugins(): Promise<PluginCatalogDTO> {
+    return this.unwrap(
+      await this.bridge.plugins.reload(),
+      'Falha ao recarregar plugins.'
+    );
+  }
+
+  public async importPluginJson(): Promise<PluginCatalogDTO | null> {
+    return this.unwrap(
+      await this.bridge.plugins.importJson(),
+      'Falha ao importar plugin JSON.'
+    );
+  }
+
+  public async openPluginsFolder(): Promise<void> {
+    this.unwrap(
+      await this.bridge.plugins.openFolder(),
+      'Falha ao abrir pasta de plugins.'
     );
   }
 }

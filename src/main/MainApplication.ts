@@ -11,12 +11,15 @@ import { MonsterNpcRepository } from '../repositories/MonsterNpcRepository';
 import { NotificationLogRepository } from '../repositories/NotificationLogRepository';
 import { PlayerRepository } from '../repositories/PlayerRepository';
 import { SessionRepository } from '../repositories/SessionRepository';
+import { SystemSchemaRepository } from '../repositories/SystemSchemaRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import { VttRepository } from '../repositories/VttRepository';
 import { AuthService } from '../services/AuthService';
 import { ApiConfigService } from '../services/ApiConfigService';
 import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
+import { PluginLoaderService } from '../services/PluginLoaderService';
+import { SystemSchemaService } from '../services/SystemSchemaService';
 import { TranslationApiService } from '../services/TranslationApiService';
 import { UtilityApiService } from '../services/UtilityApiService';
 import { ValidationService } from '../services/ValidationService';
@@ -168,8 +171,21 @@ export class MainApplication {
     const notificationLogRepository = new NotificationLogRepository(db);
     const campaignAudioRepository = new CampaignAudioRepository(db);
     const vttRepository = new VttRepository(db);
+    const systemSchemaRepository = new SystemSchemaRepository(db);
 
     const validationService = new ValidationService();
+    const pluginLoaderService = new PluginLoaderService({
+      pluginsDir: path.join(app.getPath('userData'), 'plugins'),
+      validationService
+    });
+    pluginLoaderService.reload();
+
+    const systemSchemaService = new SystemSchemaService({
+      repository: systemSchemaRepository,
+      pluginLoader: pluginLoaderService,
+      validationService,
+      localFallbackFilePath: path.join(app.getPath('userData'), 'custom-systems-cache.json')
+    });
     const authService = new AuthService(userRepository, validationService);
     const apiConfigService = new ApiConfigService({
       storageFilePath: path.join(app.getPath('userData'), 'api-credentials.json'),
@@ -215,6 +231,8 @@ export class MainApplication {
       whatsAppNotificationService,
       utilityApiService,
       freesoundApiService,
+      systemSchemaService,
+      pluginLoaderService,
       allowedEntryFilePath
     });
 

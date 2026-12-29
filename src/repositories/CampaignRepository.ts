@@ -7,6 +7,7 @@ interface CampaignRow extends RowDataPacket {
   user_id: number;
   name: string;
   description: string;
+  system_id?: string | null;
   system_version: string;
   status: CampaignStatus;
   next_session_at: Date | string | null;
@@ -25,6 +26,7 @@ export class CampaignRepository extends BaseRepository {
       userId: this.toNumber(row.user_id),
       name: row.name,
       description: row.description,
+      systemId: row.system_id ?? null,
       systemVersion: row.system_version,
       status: row.status,
       nextSessionAt: this.toNullableIsoString(row.next_session_at),
@@ -41,6 +43,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -56,6 +59,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -88,6 +92,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -111,6 +116,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -169,6 +175,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -184,6 +191,7 @@ export class CampaignRepository extends BaseRepository {
          c.user_id,
          c.name,
          c.description,
+         c.system_id,
          c.system_version,
          c.status,
          c.next_session_at,
@@ -201,12 +209,13 @@ export class CampaignRepository extends BaseRepository {
 
   public async create(userId: number, input: CampaignInput): Promise<CampaignDTO> {
     const result = await this.db.execute(
-      `INSERT INTO campaigns (user_id, name, description, system_version, status, next_session_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO campaigns (user_id, name, description, system_id, system_version, status, next_session_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         userId,
         input.name.trim(),
         input.description ?? '',
+        input.systemId?.trim() || null,
         input.systemVersion.trim() || 'D&D 5e',
         input.status,
         this.toNullableDateParam(input.nextSessionAt),
@@ -225,6 +234,7 @@ export class CampaignRepository extends BaseRepository {
       `UPDATE campaigns
        SET name = ?,
            description = ?,
+           system_id = ?,
            system_version = ?,
            status = ?,
            next_session_at = ?
@@ -232,6 +242,7 @@ export class CampaignRepository extends BaseRepository {
       [
         input.name.trim(),
         input.description ?? '',
+        input.systemId?.trim() || null,
         input.systemVersion.trim() || 'D&D 5e',
         input.status,
         this.toNullableDateParam(input.nextSessionAt),

@@ -25,9 +25,12 @@ import {
   NotificationLogDTO,
   PlayerDTO,
   PlayerInput,
+  PluginCatalogDTO,
   RegisterInput,
   SessionDTO,
   SessionInput,
+  SystemSchemaDTO,
+  SystemSchemaInput,
   TranslationResult,
   UserDTO,
   VttAssetCategory,
@@ -109,6 +112,18 @@ export const IPC_CHANNELS = {
   VTT_UPDATE_TOKEN: 'vtt:update-token',
   VTT_DELETE_TOKEN: 'vtt:delete-token',
   VTT_IMPORT_IMAGE_ASSET: 'vtt:import-image-asset',
+
+  SYSTEM_SCHEMA_LIST: 'system-schema:list',
+  SYSTEM_SCHEMA_GET: 'system-schema:get',
+  SYSTEM_SCHEMA_CREATE: 'system-schema:create',
+  SYSTEM_SCHEMA_UPDATE: 'system-schema:update',
+  SYSTEM_SCHEMA_DELETE: 'system-schema:delete',
+  SYSTEM_SCHEMA_DUPLICATE: 'system-schema:duplicate',
+
+  PLUGIN_LIST: 'plugin:list',
+  PLUGIN_RELOAD: 'plugin:reload',
+  PLUGIN_IMPORT_JSON: 'plugin:import-json',
+  PLUGIN_OPEN_FOLDER: 'plugin:open-folder',
 
   SYSTEM_OPEN_EXTERNAL: 'system:open-external'
 } as const;
@@ -199,6 +214,20 @@ export interface DndDesktopBridge {
     updateToken(id: number, input: VttTokenUpdateInput): Promise<IpcResult<VttTokenDTO>>;
     deleteToken(id: number): Promise<IpcResult>;
     importImageAsset(category: VttAssetCategory): Promise<IpcResult<VttAssetImportResult | null>>;
+  };
+  systems: {
+    list(): Promise<IpcResult<SystemSchemaDTO[]>>;
+    get(id: string): Promise<IpcResult<SystemSchemaDTO>>;
+    create(input: SystemSchemaInput): Promise<IpcResult<SystemSchemaDTO>>;
+    update(id: string, input: SystemSchemaInput): Promise<IpcResult<SystemSchemaDTO>>;
+    remove(id: string): Promise<IpcResult>;
+    duplicate(sourceId: string, newId: string, newName: string): Promise<IpcResult<SystemSchemaDTO>>;
+  };
+  plugins: {
+    list(): Promise<IpcResult<PluginCatalogDTO>>;
+    reload(): Promise<IpcResult<PluginCatalogDTO>>;
+    importJson(): Promise<IpcResult<PluginCatalogDTO | null>>;
+    openFolder(): Promise<IpcResult>;
   };
   system: {
     openExternalWhatsApp(url: string): Promise<IpcResult>;

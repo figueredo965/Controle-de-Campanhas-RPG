@@ -42,6 +42,30 @@ export class SchemaManager {
       `,
     },
     {
+      name: 'system_schemas',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS system_schemas (
+          id VARCHAR(80) NOT NULL,
+          user_id INT UNSIGNED NULL,
+          name VARCHAR(120) NOT NULL,
+          version VARCHAR(40) NOT NULL DEFAULT '1.0',
+          attributes_json LONGTEXT NOT NULL,
+          saving_throws_json LONGTEXT NOT NULL,
+          skills_json LONGTEXT NOT NULL,
+          resources_json LONGTEXT NOT NULL,
+          formulas_json LONGTEXT NOT NULL,
+          is_built_in TINYINT(1) NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          INDEX idx_system_schemas_user_id (user_id),
+          CONSTRAINT fk_system_schemas_user
+            FOREIGN KEY (user_id) REFERENCES users(id)
+            ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
       name: 'campaigns',
       ddl: `
         CREATE TABLE IF NOT EXISTS campaigns (
@@ -49,6 +73,7 @@ export class SchemaManager {
           user_id INT UNSIGNED NOT NULL,
           name VARCHAR(150) NOT NULL,
           description TEXT NOT NULL,
+          system_id VARCHAR(80) NULL,
           system_version VARCHAR(60) NOT NULL DEFAULT 'D&D 5e',
           status ENUM('PLANEJAMENTO', 'ATIVA', 'PAUSADA', 'CONCLUIDA') NOT NULL DEFAULT 'PLANEJAMENTO',
           next_session_at DATETIME NULL,
@@ -351,6 +376,33 @@ export class SchemaManager {
     await this.ensurePlayerCallMeBotColumn();
     await this.ensureCampaignUpdatedAtColumn();
     await this.ensureSessionsUniqueCampaignNumber();
+    await this.ensureCampaignSystemIdColumn();
+  }
+
+  private async ensureCampaignSystemIdColumn(): Promise<void> {
+    const version = '003_system_schemas_and_campaign_system_id';
+    const columns = await this.db.query<RowDataPacket>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'campaigns'
+         AND COLUMN_NAME = 'system_id'
+       LIMIT 1`
+    );
+
+    if (columns.length === 0) {
+      await this.db.executeDDL(
+        `ALTER TABLE campaigns
+         ADD COLUMN system_id VARCHAR(80) NULL
+         AFTER description`
+      );
+    }
+    if (!(await this.hasMigration(version))) {
+      await this.recordMigration(
+        version,
+        'Cria tabela system_schemas e adiciona coluna system_id em campaigns'
+      );
+    }
   }
 
   private async hasMigration(version: string): Promise<boolean> {
