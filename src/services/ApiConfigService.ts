@@ -208,16 +208,16 @@ export class ApiConfigService {
   }
 
   private wrapSecret(plainText: string): StoredSecret {
-    if (this.cryptoAdapter?.isAvailable()) {
-      return {
-        encrypted: true,
-        value: this.cryptoAdapter.encrypt(plainText)
-      };
+    if (!this.cryptoAdapter?.isAvailable()) {
+      throw new Error(
+        'Armazenamento criptografado do sistema (safeStorage) indisponível. ' +
+          'Por segurança, chaves de API não podem ser salvas em texto claro.'
+      );
     }
 
     return {
-      encrypted: false,
-      value: Buffer.from(plainText, 'utf8').toString('base64')
+      encrypted: true,
+      value: this.cryptoAdapter.encrypt(plainText)
     };
   }
 
@@ -226,14 +226,17 @@ export class ApiConfigService {
       return '';
     }
 
+    // Recusa segredos legados gravados sem criptografia (ex.: Base64 em claro)
+    if (!secret.encrypted) {
+      return '';
+    }
+
+    if (!this.cryptoAdapter?.isAvailable()) {
+      return '';
+    }
+
     try {
-      if (secret.encrypted) {
-        if (!this.cryptoAdapter?.isAvailable()) {
-          return '';
-        }
-        return this.cryptoAdapter.decrypt(secret.value).trim();
-      }
-      return Buffer.from(secret.value, 'base64').toString('utf8').trim();
+      return this.cryptoAdapter.decrypt(secret.value).trim();
     } catch {
       return '';
     }

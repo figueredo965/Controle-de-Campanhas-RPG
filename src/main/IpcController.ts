@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { app, BrowserWindow, dialog, ipcMain, IpcMainInvokeEvent, OpenDialogOptions, shell } from 'electron';
 import { CampaignAudioRepository } from '../repositories/CampaignAudioRepository';
 import { CampaignRepository } from '../repositories/CampaignRepository';
@@ -25,6 +26,7 @@ import {
   CampaignAudioTrackInput,
   CampaignDTO,
   CampaignInput,
+  CampaignPlayerDTO,
   CharacterDTO,
   CharacterInput,
   DndSearchCategory,
@@ -33,6 +35,7 @@ import {
   LocalAudioFileSelection,
   LoginInput,
   MonsterNpcInput,
+  PlayerDTO,
   PlayerInput,
   RegisterInput,
   SessionInput,
@@ -64,14 +67,17 @@ export interface IpcControllerDependencies {
   whatsAppNotificationService: WhatsAppNotificationService;
   utilityApiService: UtilityApiService;
   freesoundApiService: FreesoundApiService;
+  allowedEntryFilePath?: string;
 }
 
 /**
  * Controlador POO central dos handlers IPC no processo principal do Electron.
- * Aplica autenticação, controle de acesso por perfil/dono e validação estrita de entradas.
+ * Aplica autenticação, controle de acesso por perfil/dono, verificação de origem
+ * do frame, mascaramento de segredos e validação estrita de entradas.
  */
 export class IpcController {
   private readonly deps: IpcControllerDependencies;
+  private readonly dynamicSecrets = new Set<string>();
   private registered = false;
 
   constructor(deps: IpcControllerDependencies) {
@@ -167,7 +173,8 @@ export class IpcController {
       const user = this.requireUser();
       const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
       await this.requireCampaignReadAccess(safeCampaignId, user);
-      return this.deps.playerRepository.listByCampaign(safeCampaignId);
+      const list = await this.deps.playerRepository.listByCampaign(safeCampaignId);
+      return list.map((item) => this.sanitizeCampaignPlayerForUser(item, user));
     });
 
     this.handle(
@@ -202,18 +209,24 @@ export class IpcController {
     this.handle(IPC_CHANNELS.PLAYER_LIST, async () => {
       const user = this.requireUser();
       if (user.role === 'DM') {
-        return this.deps.playerRepository.findAll(user.id);
+        const list = await this.deps.playerRepository.findAll(user.id);
+        return list.map((item) => this.sanitizePlayerForUser(item, user));
       }
-      return this.deps.playerRepository.findAllForPlayerUser(user.id, user.email);
+      const list = await this.deps.playerRepository.findAllForPlayerUser(user.id, user.email);
+      return list.map((item) => this.sanitizePlayerForUser(item, user));
     });
 
     this.handle(IPC_CHANNELS.PLAYER_CREATE, async (_event, input: PlayerInput) => {
       const user = this.requireUser();
       const validated = this.deps.validationService.validatePlayerInput(input);
+      if (validated.callmebotApiKey) {
+        this.trackDynamicSecret(validated.callmebotApiKey);
+      }
       if (user.role === 'PLAYER') {
         validated.email = user.email;
       }
-      return this.deps.playerRepository.create(validated, user.id);
+      const created = await this.deps.playerRepository.create(validated, user.id);
+      return this.sanitizePlayerForUser(created, user);
     });
 
     this.handle(IPC_CHANNELS.PLAYER_UPDATE, async (_event, id: number, input: PlayerInput) => {
@@ -222,6 +235,9 @@ export class IpcController {
       await this.requirePlayerModifyAccess(playerId, user);
 
       const validated = this.deps.validationService.validatePlayerInput(input);
+      if (validated.callmebotApiKey) {
+        this.trackDynamicSecret(validated.callmebotApiKey);
+      }
       if (user.role === 'PLAYER') {
         validated.email = user.email;
       }
@@ -229,7 +245,7 @@ export class IpcController {
       if (!updated) {
         throw new Error('Jogador não encontrado.');
       }
-      return updated;
+      return this.sanitizePlayerForUser(updated, user);
     });
 
     this.handle(IPC_CHANNELS.PLAYER_DELETE, async (_event, id: number) => {
@@ -281,6 +297,9 @@ export class IpcController {
       if (!player) {
         throw new Error('Jogador informado não encontrado.');
       }
+      if (user.role === 'DM') {
+        await this.requireDmPlayerAccess(validated.campaignId, player, user.id);
+      }
 
       return this.deps.characterRepository.create(validated);
     });
@@ -306,7 +325,9 @@ export class IpcController {
           throw new Error('Jogador informado não encontrado.');
         }
 
-        if (user.role === 'PLAYER' && validated.playerId !== existing.playerId) {
+        if (user.role === 'DM') {
+          await this.requireDmPlayerAccess(validated.campaignId, targetPlayer, user.id);
+        } else if (validated.playerId !== existing.playerId) {
           const ownsTargetPlayer = await this.deps.playerRepository.isOwnedByUser(
             validated.playerId,
             user.id,
@@ -566,20 +587,19 @@ export class IpcController {
       IPC_CHANNELS.API_WHATSAPP_SET_CONFIG,
       async (_event, config: Partial<WhatsAppConfig>) => {
         this.requireDm();
-        if (config !== null && typeof config !== 'object') {
+        if (!config || typeof config !== 'object' || Array.isArray(config)) {
           throw new ValidationError('Configuração do WhatsApp inválida.');
         }
 
         const sanitizedConfig: Partial<WhatsAppConfig> = {};
         if (config.provider !== undefined) {
-          sanitizedConfig.provider = config.provider;
+          sanitizedConfig.provider = this.deps.validationService.validateWhatsAppProvider(
+            config.provider
+          );
         }
         if (config.apiUrl !== undefined) {
-          sanitizedConfig.apiUrl = this.deps.validationService.sanitizeText(
-            config.apiUrl,
-            300,
-            'URL da API WhatsApp',
-            true
+          sanitizedConfig.apiUrl = this.deps.validationService.validateWhatsAppApiUrl(
+            config.apiUrl
           );
         }
 
@@ -641,6 +661,11 @@ export class IpcController {
             sessionSummary
           );
 
+        for (const p of activePlayers) {
+          if (p.callmebotApiKey) {
+            this.trackDynamicSecret(p.callmebotApiKey);
+          }
+        }
         const results = await this.deps.whatsAppNotificationService.sendReminders(
           activePlayers.map((player) => ({
             id: player.playerId,
@@ -688,7 +713,13 @@ export class IpcController {
       const user = this.requireUser();
       const safeCampaignId = this.validatePositiveId(campaignId, 'ID da campanha');
       await this.requireCampaignReadAccess(safeCampaignId, user);
-      return this.deps.notificationLogRepository.findByCampaign(safeCampaignId);
+      if (user.role === 'DM') {
+        return this.deps.notificationLogRepository.findByCampaign(safeCampaignId);
+      }
+      return this.deps.notificationLogRepository.findByCampaignForPlayerUser(
+        safeCampaignId,
+        user.id
+      );
     });
 
     this.handle(IPC_CHANNELS.API_UTILITY_ATMOSPHERE, async (_event, cityName: string) => {
@@ -701,7 +732,12 @@ export class IpcController {
       IPC_CHANNELS.API_UTILITY_COINS,
       async (_event, pp: number, gp: number, ep: number, sp: number, cp: number) => {
         this.requireUser();
-        return this.deps.utilityApiService.convertCurrency(pp, gp, ep, sp, cp);
+        const safePp = this.deps.validationService.validateCoinAmount(pp, 'Platina (PP)');
+        const safeGp = this.deps.validationService.validateCoinAmount(gp, 'Ouro (GP)');
+        const safeEp = this.deps.validationService.validateCoinAmount(ep, 'Electro (EP)');
+        const safeSp = this.deps.validationService.validateCoinAmount(sp, 'Prata (SP)');
+        const safeCp = this.deps.validationService.validateCoinAmount(cp, 'Cobre (CP)');
+        return this.deps.utilityApiService.convertCurrency(safePp, safeGp, safeEp, safeSp, safeCp);
       }
     );
 
@@ -732,6 +768,9 @@ export class IpcController {
 
   private applyResolvedApiSecrets(): void {
     const resolved = this.deps.apiConfigService.loadEffectiveSecrets();
+    if (resolved.freesoundApiKey) {
+      this.trackDynamicSecret(resolved.freesoundApiKey);
+    }
     this.deps.freesoundApiService.setApiKey(resolved.freesoundApiKey || undefined);
     this.deps.whatsAppNotificationService.setPersistentConfig(
       resolved.hasAppWhatsAppOverride ? resolved.whatsapp : null
@@ -1119,12 +1158,33 @@ export class IpcController {
   private resolveAuthorizedVttAssetPath(rawAssetPath: string): string {
     const assetsRoot = this.getVttAssetsRootDir();
     const resolved = path.resolve(rawAssetPath);
-    if (!resolved.startsWith(`${assetsRoot}${path.sep}`)) {
+
+    let canonicalRoot = assetsRoot;
+    let canonicalTarget = resolved;
+    try {
+      if (fs.existsSync(assetsRoot)) {
+        canonicalRoot = fs.realpathSync(assetsRoot);
+      }
+      if (fs.existsSync(resolved)) {
+        canonicalTarget = fs.realpathSync(resolved);
+      }
+    } catch {
+      throw new ValidationError('Caminho de imagem VTT inválido ou inacessível.');
+    }
+
+    const normRoot =
+      process.platform === 'win32'
+        ? `${canonicalRoot.toLowerCase()}${path.sep}`
+        : `${canonicalRoot}${path.sep}`;
+    const normTarget =
+      process.platform === 'win32' ? canonicalTarget.toLowerCase() : canonicalTarget;
+
+    if (!normTarget.startsWith(normRoot)) {
       throw new ValidationError(
         'Caminho de imagem VTT não autorizado. Importe a imagem pelo seletor do aplicativo.'
       );
     }
-    return resolved;
+    return canonicalTarget;
   }
 
   private registerSystemHandlers(): void {
@@ -1152,6 +1212,7 @@ export class IpcController {
   ): void {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<IpcResult<TResult>> => {
       try {
+        this.requireVerifiedSenderFrame(event);
         const data = await handler(event, ...(args as TArgs));
         return { success: true, data };
       } catch (error) {
@@ -1161,6 +1222,80 @@ export class IpcController {
         };
       }
     });
+  }
+
+  private requireVerifiedSenderFrame(event: IpcMainInvokeEvent): void {
+    const expectedEntry = this.deps.allowedEntryFilePath;
+    if (!expectedEntry) {
+      return;
+    }
+
+    const frameUrl = event?.senderFrame?.url;
+    if (!frameUrl || typeof frameUrl !== 'string' || !frameUrl.startsWith('file://')) {
+      throw new AuthError('Origem IPC não autorizada.');
+    }
+
+    try {
+      const resolvedSender = path.resolve(fileURLToPath(frameUrl));
+      const resolvedExpected = path.resolve(expectedEntry);
+      const matches =
+        process.platform === 'win32'
+          ? resolvedSender.toLowerCase() === resolvedExpected.toLowerCase()
+          : resolvedSender === resolvedExpected;
+      if (!matches) {
+        throw new AuthError('Frame de origem IPC não corresponde à janela principal.');
+      }
+    } catch (error) {
+      if (error instanceof AuthError) {
+        throw error;
+      }
+      throw new AuthError('Origem IPC inválida.');
+    }
+  }
+
+  private sanitizePlayerForUser(player: PlayerDTO, user: UserDTO): PlayerDTO {
+    const hasKey = Boolean(player.hasCallMeBotKey ?? player.callmebotApiKey?.trim());
+    if (user.role === 'DM' || player.userId === user.id) {
+      return { ...player, hasCallMeBotKey: hasKey };
+    }
+    const { callmebotApiKey: _redacted, ...rest } = player;
+    return { ...rest, hasCallMeBotKey: hasKey };
+  }
+
+  private sanitizeCampaignPlayerForUser(
+    player: CampaignPlayerDTO,
+    user: UserDTO
+  ): CampaignPlayerDTO {
+    const hasKey = Boolean(player.hasCallMeBotKey ?? player.callmebotApiKey?.trim());
+    if (user.role === 'DM') {
+      return { ...player, hasCallMeBotKey: hasKey };
+    }
+    const { callmebotApiKey: _redacted, ...rest } = player;
+    return { ...rest, hasCallMeBotKey: hasKey };
+  }
+
+  private trackDynamicSecret(secret: string | null | undefined): void {
+    const trimmed = (secret ?? '').trim();
+    if (trimmed.length >= 4) {
+      this.dynamicSecrets.add(trimmed);
+    }
+  }
+
+  private async requireDmPlayerAccess(
+    campaignId: number,
+    player: PlayerDTO,
+    dmUserId: number
+  ): Promise<void> {
+    if (player.userId === dmUserId) {
+      return;
+    }
+    const campaignPlayers = await this.deps.playerRepository.listByCampaign(campaignId);
+    const isLinked = campaignPlayers.some((cp) => cp.playerId === player.id);
+    if (!isLinked) {
+      throw new AuthError(
+        'O jogador selecionado não pertence ao seu cadastro nem está vinculado a esta campanha.'
+      );
+    }
   }
 
   private requireUser(): UserDTO {
@@ -1267,21 +1402,37 @@ export class IpcController {
 
   private formatSafeError(error: unknown): string {
     if (error instanceof AuthError || error instanceof ValidationError) {
-      return error.message;
+      return this.redactSecrets(error.message);
     }
     if (error instanceof Error) {
-      let message = error.message;
-      const secrets = [
-        process.env.DB_PASSWORD,
-        process.env.FREESOUND_API_KEY
-      ];
-      for (const secret of secrets) {
-        if (secret && secret.length >= 4) {
-          message = message.split(secret).join('***');
-        }
-      }
-      return message;
+      return this.redactSecrets(error.message);
     }
     return 'Erro interno inesperado ao processar requisição.';
+  }
+
+  private redactSecrets(text: string): string {
+    let message = text;
+    const secrets = new Set<string>(this.dynamicSecrets);
+    if (process.env.DB_PASSWORD) secrets.add(process.env.DB_PASSWORD);
+    if (process.env.FREESOUND_API_KEY) secrets.add(process.env.FREESOUND_API_KEY);
+    try {
+      const resolved = this.deps.apiConfigService.loadEffectiveSecrets();
+      if (resolved.freesoundApiKey) {
+        secrets.add(resolved.freesoundApiKey);
+      }
+    } catch {
+      // Ignora erro ao carregar segredos durante formatação de erro
+    }
+
+    for (const secret of secrets) {
+      if (secret && secret.length >= 4) {
+        message = message.split(secret).join('***');
+        const encoded = encodeURIComponent(secret);
+        if (encoded !== secret) {
+          message = message.split(encoded).join('***');
+        }
+      }
+    }
+    return message;
   }
 }

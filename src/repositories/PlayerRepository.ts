@@ -30,12 +30,14 @@ interface CampaignPlayerRow extends RowDataPacket {
  */
 export class PlayerRepository extends BaseRepository {
   private mapPlayerRow(row: PlayerRow): PlayerDTO {
+    const rawKey = row.callmebot_apikey?.trim() || null;
     return {
       id: this.toNumber(row.id),
       userId: row.user_id === null ? null : this.toNumber(row.user_id),
       name: row.name,
       whatsappPhone: row.whatsapp_phone,
-      callmebotApiKey: row.callmebot_apikey ?? null,
+      callmebotApiKey: rawKey,
+      hasCallMeBotKey: Boolean(rawKey),
       email: row.email,
       notes: row.notes,
       createdAt: this.toIsoString(row.created_at),
@@ -43,13 +45,15 @@ export class PlayerRepository extends BaseRepository {
   }
 
   private mapCampaignPlayerRow(row: CampaignPlayerRow): CampaignPlayerDTO {
+    const rawKey = row.callmebot_apikey?.trim() || null;
     return {
       id: this.toNumber(row.id),
       campaignId: this.toNumber(row.campaign_id),
       playerId: this.toNumber(row.player_id),
       playerName: row.player_name,
       whatsappPhone: row.whatsapp_phone,
-      callmebotApiKey: row.callmebot_apikey ?? null,
+      callmebotApiKey: rawKey,
+      hasCallMeBotKey: Boolean(rawKey),
       email: row.email,
       isActive: this.toBoolean(row.is_active),
       joinedAt: this.toIsoString(row.joined_at),
@@ -61,7 +65,7 @@ export class PlayerRepository extends BaseRepository {
       const rows = await this.db.query<PlayerRow>(
         `SELECT id, user_id, name, whatsapp_phone, callmebot_apikey, email, notes, created_at
          FROM players
-         WHERE user_id = ? OR user_id IS NULL
+         WHERE user_id = ?
          ORDER BY name ASC, id ASC`,
         [userId]
       );
@@ -77,14 +81,14 @@ export class PlayerRepository extends BaseRepository {
   }
 
   /**
-   * Lists players associated with a PLAYER user (own player profile by user_id or email)
+   * Lists players associated with a PLAYER user (own player profile linked by user_id)
    * and teammates in campaigns the player belongs to.
+   * Never grants access based on unverified email strings alone.
    */
   public async findAllForPlayerUser(
     userId: number,
-    userEmail = ''
+    _userEmail = ''
   ): Promise<PlayerDTO[]> {
-    const normalizedEmail = userEmail.trim().toLowerCase();
     const rows = await this.db.query<PlayerRow>(
       `SELECT DISTINCT
          p.id,
@@ -98,43 +102,35 @@ export class PlayerRepository extends BaseRepository {
        FROM players p
        LEFT JOIN campaign_players cp ON cp.player_id = p.id AND cp.is_active = TRUE
        WHERE p.user_id = ?
-          OR (? <> '' AND LOWER(p.email) = ?)
           OR cp.campaign_id IN (
             SELECT cp_me.campaign_id
             FROM campaign_players cp_me
             INNER JOIN players p_me ON p_me.id = cp_me.player_id
             WHERE cp_me.is_active = TRUE
-              AND (
-                p_me.user_id = ?
-                OR (? <> '' AND LOWER(p_me.email) = ?)
-              )
+              AND p_me.user_id = ?
           )
        ORDER BY p.name ASC, p.id ASC`,
-      [userId, normalizedEmail, normalizedEmail, userId, normalizedEmail, normalizedEmail]
+      [userId, userId]
     );
 
     return rows.map((row) => this.mapPlayerRow(row));
   }
 
   /**
-   * Verifies whether a player record belongs to the authenticated user (owner or matching email).
+   * Verifies whether a player record belongs directly to the authenticated user (user_id).
    */
   public async isOwnedByUser(
     playerId: number,
     userId: number,
-    userEmail = ''
+    _userEmail = ''
   ): Promise<boolean> {
-    const normalizedEmail = userEmail.trim().toLowerCase();
     const rows = await this.db.query<RowDataPacket>(
       `SELECT id
        FROM players
        WHERE id = ?
-         AND (
-           user_id = ?
-           OR (? <> '' AND LOWER(email) = ?)
-         )
+         AND user_id = ?
        LIMIT 1`,
-      [playerId, userId, normalizedEmail, normalizedEmail]
+      [playerId, userId]
     );
     return rows.length > 0;
   }

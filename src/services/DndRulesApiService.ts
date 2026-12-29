@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { DndApiSearchResult, DndSearchCategory } from '../shared/types';
 
 interface ApiListItem {
@@ -16,12 +18,28 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+interface PersistedSrdCacheFile {
+  version: number;
+  lists: Partial<Record<DndSearchCategory, CacheEntry<ApiListItem[]>>>;
+  details: Record<string, CacheEntry<DndApiSearchResult>>;
+}
+
 export interface DndRulesApiOptions {
   baseUrls?: string[];
   timeoutMs?: number;
   cacheTtlMs?: number;
   maxSearchResults?: number;
+  cacheFilePath?: string;
 }
+
+const VALID_CATEGORIES: readonly DndSearchCategory[] = [
+  'monsters',
+  'spells',
+  'equipment',
+  'races',
+  'classes',
+  'features'
+];
 
 const DEFAULT_BASE_URLS: readonly string[] = [
   'https://www.dnd5eapi.co/api/2014',
@@ -33,14 +51,17 @@ const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_SEARCH_RESULTS = 15;
 
 /**
- * Serviço POO para consulta de regras oficiais de D&D 5e (monstros, magias e equipamentos)
- * utilizando a API pública dnd5eapi.co com fallback de endpoint, timeout e cache em memória.
+ * Serviço POO para consulta de regras oficiais de D&D 5e
+ * (monstros, magias, equipamentos, raças, classes e características)
+ * utilizando a API pública dnd5eapi.co com fallback de endpoint, timeout,
+ * cache em memória e cache persistente offline em disco (`userData`).
  */
 export class DndRulesApiService {
   private readonly baseUrls: string[];
   private readonly timeoutMs: number;
   private readonly cacheTtlMs: number;
   private readonly maxSearchResults: number;
+  private readonly cacheFilePath?: string;
   private readonly listCache = new Map<DndSearchCategory, CacheEntry<ApiListItem[]>>();
   private readonly detailCache = new Map<string, CacheEntry<DndApiSearchResult>>();
 
@@ -52,6 +73,8 @@ export class DndRulesApiService {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
     this.maxSearchResults = options.maxSearchResults ?? DEFAULT_MAX_SEARCH_RESULTS;
+    this.cacheFilePath = options.cacheFilePath;
+    this.loadPersistedCache();
   }
 
   /**
@@ -133,9 +156,18 @@ export class DndRulesApiService {
       return cached;
     }
 
-    const rawDetails = await this.fetchWithFallback<Record<string, unknown>>(
-      `/${category}/${encodeURIComponent(cleanIndex)}`
-    );
+    let rawDetails: Record<string, unknown>;
+    try {
+      rawDetails = await this.fetchWithFallback<Record<string, unknown>>(
+        `/${category}/${encodeURIComponent(cleanIndex)}`
+      );
+    } catch (error) {
+      const stale = this.detailCache.get(cacheKey)?.value;
+      if (stale) {
+        return stale;
+      }
+      throw error;
+    }
 
     const name = this.readString(rawDetails.name) || cleanIndex;
     const resolvedIndex = this.readString(rawDetails.index) || cleanIndex;
@@ -150,15 +182,25 @@ export class DndRulesApiService {
     };
 
     this.setCachedValue(this.detailCache, cacheKey, result);
+    this.savePersistedCache();
     return result;
   }
 
   /**
-   * Limpa o cache em memória de listagens e detalhes.
+   * Limpa o cache em memória (e em disco, se configurado) de listagens e detalhes.
    */
   public clearCache(): void {
     this.listCache.clear();
     this.detailCache.clear();
+    if (this.cacheFilePath) {
+      try {
+        if (fs.existsSync(this.cacheFilePath)) {
+          fs.unlinkSync(this.cacheFilePath);
+        }
+      } catch {
+        // Ignora erro de remoção do arquivo de cache
+      }
+    }
   }
 
   private async getCategoryList(category: DndSearchCategory): Promise<ApiListItem[]> {
@@ -167,10 +209,19 @@ export class DndRulesApiService {
       return cached;
     }
 
-    const data = await this.fetchWithFallback<ApiListResponse>(`/${category}`);
-    const items = Array.isArray(data.results) ? data.results : [];
-    this.setCachedValue(this.listCache, category, items);
-    return items;
+    try {
+      const data = await this.fetchWithFallback<ApiListResponse>(`/${category}`);
+      const items = Array.isArray(data.results) ? data.results : [];
+      this.setCachedValue(this.listCache, category, items);
+      this.savePersistedCache();
+      return items;
+    } catch (error) {
+      const stale = this.listCache.get(category)?.value;
+      if (stale && stale.length > 0) {
+        return stale;
+      }
+      throw error;
+    }
   }
 
   private async fetchWithFallback<T>(path: string): Promise<T> {
@@ -242,6 +293,23 @@ export class DndRulesApiService {
       return [levelText, school, castingTime, range].filter(Boolean).join(' | ');
     }
 
+    if (category === 'races') {
+      const speed = typeof raw.speed === 'number' ? `${raw.speed} ft.` : '';
+      const size = this.readString(raw.size);
+      return ['Raça', size, speed].filter(Boolean).join(' | ');
+    }
+
+    if (category === 'classes') {
+      const hitDie = typeof raw.hit_die === 'number' ? `d${raw.hit_die}` : '';
+      return ['Classe', hitDie ? `Dado de Vida ${hitDie}` : ''].filter(Boolean).join(' | ');
+    }
+
+    if (category === 'features') {
+      const className = this.readNestedName(raw.class);
+      const level = typeof raw.level === 'number' ? `Nível ${raw.level}` : '';
+      return ['Característica', className, level].filter(Boolean).join(' | ');
+    }
+
     const equipCategory = this.readNestedName(raw.equipment_category);
     const cost = this.extractCost(raw.cost);
     const weight = typeof raw.weight === 'number' ? `${raw.weight} lb` : '';
@@ -284,7 +352,7 @@ export class DndRulesApiService {
   }
 
   private assertValidCategory(category: DndSearchCategory): void {
-    if (category !== 'monsters' && category !== 'spells' && category !== 'equipment') {
+    if (!VALID_CATEGORIES.includes(category)) {
       throw new Error(`Categoria de busca D&D inválida: ${String(category)}`);
     }
   }
@@ -297,6 +365,12 @@ export class DndRulesApiService {
         return 'Magia';
       case 'equipment':
         return 'Equipamento';
+      case 'races':
+        return 'Raça';
+      case 'classes':
+        return 'Classe';
+      case 'features':
+        return 'Característica';
     }
   }
 
@@ -306,7 +380,7 @@ export class DndRulesApiService {
       return null;
     }
     if (Date.now() > entry.expiresAt) {
-      cache.delete(key);
+      // Mantém a entrada no Map para fallback offline caso a API esteja inacessível
       return null;
     }
     return entry.value;
@@ -321,5 +395,71 @@ export class DndRulesApiService {
       value,
       expiresAt: Date.now() + this.cacheTtlMs
     });
+  }
+
+  private loadPersistedCache(): void {
+    if (!this.cacheFilePath) {
+      return;
+    }
+    try {
+      if (!fs.existsSync(this.cacheFilePath)) {
+        return;
+      }
+      const raw = fs.readFileSync(this.cacheFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedSrdCacheFile>;
+      if (!parsed || typeof parsed !== 'object') {
+        return;
+      }
+
+      if (parsed.lists && typeof parsed.lists === 'object') {
+        for (const cat of VALID_CATEGORIES) {
+          const entry = parsed.lists[cat];
+          if (entry && Array.isArray(entry.value) && typeof entry.expiresAt === 'number') {
+            this.listCache.set(cat, entry);
+          }
+        }
+      }
+
+      if (parsed.details && typeof parsed.details === 'object') {
+        for (const [key, entry] of Object.entries(parsed.details)) {
+          if (entry && entry.value && typeof entry.expiresAt === 'number') {
+            this.detailCache.set(key, entry);
+          }
+        }
+      }
+    } catch {
+      // Cache corrompido é ignorado com segurança
+    }
+  }
+
+  private savePersistedCache(): void {
+    if (!this.cacheFilePath) {
+      return;
+    }
+    try {
+      const lists: Partial<Record<DndSearchCategory, CacheEntry<ApiListItem[]>>> = {};
+      for (const [k, v] of this.listCache.entries()) {
+        lists[k] = v;
+      }
+
+      const details: Record<string, CacheEntry<DndApiSearchResult>> = {};
+      for (const [k, v] of this.detailCache.entries()) {
+        details[k] = v;
+      }
+
+      const payload: PersistedSrdCacheFile = {
+        version: 1,
+        lists,
+        details
+      };
+
+      const dir = path.dirname(this.cacheFilePath);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${this.cacheFilePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmpPath, this.cacheFilePath);
+    } catch {
+      // Falha ao gravar cache não interrompe consulta online
+    }
   }
 }

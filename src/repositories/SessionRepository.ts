@@ -114,7 +114,21 @@ export class SessionRepository extends BaseRepository {
   }
 
   public async update(id: number, input: SessionInput): Promise<SessionDTO | null> {
+    const existing = await this.findById(id);
+    if (!existing) {
+      return null;
+    }
+
     const status: SessionStatus = input.status ?? 'CONCLUIDA';
+    const nextDateParam = this.toRequiredDateParam(input.sessionDate);
+    const existingTime = Date.parse(existing.sessionDate);
+    const nextTime = nextDateParam.getTime();
+    const shouldResetReminder =
+      status === 'AGENDADA' &&
+      (existing.status !== 'AGENDADA' ||
+        Number.isNaN(existingTime) ||
+        existingTime !== nextTime);
+
     const result = await this.db.execute(
       `UPDATE sessions
        SET campaign_id = ?,
@@ -123,16 +137,18 @@ export class SessionRepository extends BaseRepository {
            session_date = ?,
            summary = ?,
            xp_distributed = ?,
-           next_session_date = ?
+           next_session_date = ?,
+           reminder_sent = CASE WHEN ? THEN FALSE ELSE reminder_sent END
        WHERE id = ?`,
       [
         input.campaignId,
         input.sessionNumber,
         status,
-        this.toRequiredDateParam(input.sessionDate),
+        nextDateParam,
         input.summary ?? '',
         input.xpDistributed,
         this.toNullableDateParam(input.nextSessionDate),
+        shouldResetReminder,
         id,
       ]
     );

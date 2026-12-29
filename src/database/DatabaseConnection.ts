@@ -16,6 +16,7 @@ interface DatabaseConfig {
   user: string;
   password: string;
   database: string;
+  ssl?: { rejectUnauthorized: boolean };
 }
 
 /**
@@ -36,6 +37,8 @@ export class DatabaseConnection {
       user: config.user,
       password: config.password,
       database: config.database,
+      timezone: 'Z',
+      ...(config.ssl ? { ssl: config.ssl } : {}),
       connectionLimit: 10,
       waitForConnections: true,
       namedPlaceholders: false,
@@ -78,12 +81,19 @@ export class DatabaseConnection {
       throw new Error('Variável de ambiente DB_PORT inválida.');
     }
 
+    const sslEnabled = ['true', '1', 'yes', 'require'].includes(
+      (process.env.DB_SSL ?? '').trim().toLowerCase()
+    );
+    const rejectUnauthorized =
+      (process.env.DB_SSL_REJECT_UNAUTHORIZED ?? 'true').trim().toLowerCase() !== 'false';
+
     return {
       host: process.env.DB_HOST as string,
       port,
       user: process.env.DB_USER as string,
       password: process.env.DB_PASSWORD as string,
       database: process.env.DB_NAME as string,
+      ...(sslEnabled ? { ssl: { rejectUnauthorized } } : {}),
     };
   }
 

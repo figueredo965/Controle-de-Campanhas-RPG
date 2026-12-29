@@ -218,7 +218,9 @@ export class PlayersView {
       const rightControls = DomHelper.createElement('div', {
         className: 'vtt-card-row-actions gap-2 flex-shrink-0'
       });
-      const hasAutoWhatsApp = Boolean(lp.whatsappPhone?.trim() && lp.callmebotApiKey?.trim());
+      const hasAutoWhatsApp = Boolean(
+        lp.whatsappPhone?.trim() && (lp.hasCallMeBotKey ?? lp.callmebotApiKey?.trim())
+      );
       rightControls.appendChild(
         DomHelper.createElement('span', {
           className: hasAutoWhatsApp ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',
@@ -366,7 +368,9 @@ export class PlayersView {
       const acts = DomHelper.createElement('div', {
         className: 'vtt-card-row-actions flex-shrink-0'
       });
-      const hasAutoWhatsApp = Boolean(player.whatsappPhone?.trim() && player.callmebotApiKey?.trim());
+      const hasAutoWhatsApp = Boolean(
+        player.whatsappPhone?.trim() && (player.hasCallMeBotKey ?? player.callmebotApiKey?.trim())
+      );
       acts.appendChild(
         DomHelper.createElement('span', {
           className: hasAutoWhatsApp ? 'vtt-badge vtt-badge-success' : 'vtt-badge vtt-badge-neutral',

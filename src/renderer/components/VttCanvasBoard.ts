@@ -1551,10 +1551,21 @@ export class VttCanvasBoard {
 
   private toSafeImageUrl(rawPath: string): string {
     const trimmed = rawPath.trim();
+    if (/^vtt-asset:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
     if (/^https?:\/\//i.test(trimmed) || /^file:\/\//i.test(trimmed)) {
       return trimmed;
     }
     const normalized = trimmed.replace(/\\/g, '/');
+    const assetMatch = normalized.match(/(?:^|\/)vtt-assets\/((?:maps|tokens)\/[^?#]+)$/i);
+    if (assetMatch) {
+      const rel = assetMatch[1]
+        .split('/')
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+      return `vtt-asset://${rel}`;
+    }
     const encoded = encodeURI(normalized).replace(/#/g, '%23').replace(/\?/g, '%3F');
     return normalized.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
   }

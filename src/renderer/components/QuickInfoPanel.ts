@@ -26,6 +26,7 @@ export class QuickInfoPanel {
   private readonly onNavigate: (viewKey: string) => void;
 
   private lastState: QuickInfoPanelState | null = null;
+  private diceSectionHost: HTMLElement | null = null;
   private diceModifier = 0;
   private rollHistory: DiceRollResult[] = [];
 
@@ -45,8 +46,22 @@ export class QuickInfoPanel {
       this.container.appendChild(this.buildDmNotesSection(state));
     }
 
-    this.container.appendChild(this.buildDiceRollerSection());
+    const diceSection = this.buildDiceRollerSection();
+    this.diceSectionHost = diceSection;
+    this.container.appendChild(diceSection);
     this.container.appendChild(this.buildShortcutsSection(state.currentUser.role === 'DM'));
+  }
+
+  private refreshDiceRollerSection(): void {
+    if (!this.diceSectionHost || !this.diceSectionHost.parentElement) {
+      if (this.lastState) {
+        this.render(this.lastState);
+      }
+      return;
+    }
+    const updated = this.buildDiceRollerSection();
+    this.diceSectionHost.replaceWith(updated);
+    this.diceSectionHost = updated;
   }
 
   private buildNextSessionSection(state: QuickInfoPanelState): HTMLElement {
@@ -354,9 +369,7 @@ export class QuickInfoPanel {
       btn.addEventListener('click', () => {
         const result = DomHelper.rollDice(sides, 1, this.diceModifier);
         this.rollHistory = [result, ...this.rollHistory].slice(0, 5);
-        if (this.lastState) {
-          this.render(this.lastState);
-        }
+        this.refreshDiceRollerSection();
       });
       diceGrid.appendChild(btn);
     }
@@ -368,9 +381,7 @@ export class QuickInfoPanel {
     });
     clearBtn.addEventListener('click', () => {
       this.rollHistory = [];
-      if (this.lastState) {
-        this.render(this.lastState);
-      }
+      this.refreshDiceRollerSection();
     });
     diceGrid.appendChild(clearBtn);
     section.appendChild(diceGrid);

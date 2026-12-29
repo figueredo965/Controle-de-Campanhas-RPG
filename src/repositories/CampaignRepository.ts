@@ -12,6 +12,7 @@ interface CampaignRow extends RowDataPacket {
   next_session_at: Date | string | null;
   player_count: number | string;
   created_at: Date | string;
+  updated_at?: Date | string | null;
 }
 
 /**
@@ -29,6 +30,7 @@ export class CampaignRepository extends BaseRepository {
       nextSessionAt: this.toNullableIsoString(row.next_session_at),
       playerCount: this.toNumber(row.player_count, 0),
       createdAt: this.toIsoString(row.created_at),
+      updatedAt: this.toNullableIsoString(row.updated_at ?? null) ?? undefined,
     };
   }
 
@@ -43,6 +45,7 @@ export class CampaignRepository extends BaseRepository {
          c.status,
          c.next_session_at,
          c.created_at,
+         c.updated_at,
          COUNT(DISTINCT cp.player_id) AS player_count
        FROM campaigns c
        LEFT JOIN campaign_players cp
@@ -56,7 +59,8 @@ export class CampaignRepository extends BaseRepository {
          c.system_version,
          c.status,
          c.next_session_at,
-         c.created_at
+         c.created_at,
+         c.updated_at
        ORDER BY c.created_at DESC, c.id DESC`,
       [userId]
     );
@@ -67,18 +71,17 @@ export class CampaignRepository extends BaseRepository {
   /**
    * Lists campaigns visible to an authenticated user according to their role:
    * - DM: campaigns created/owned by the user.
-   * - PLAYER: campaigns owned by the user OR where the user is linked as an active player.
+   * - PLAYER: campaigns owned by the user OR where a player linked by user_id is active.
    */
   public async findAllForUser(
     userId: number,
     role: UserRole,
-    userEmail = ''
+    _userEmail = ''
   ): Promise<CampaignDTO[]> {
     if (role === 'DM') {
       return this.findAllByUserId(userId);
     }
 
-    const normalizedEmail = userEmail.trim().toLowerCase();
     const rows = await this.db.query<CampaignRow>(
       `SELECT
          c.id,
@@ -89,6 +92,7 @@ export class CampaignRepository extends BaseRepository {
          c.status,
          c.next_session_at,
          c.created_at,
+         c.updated_at,
          COUNT(DISTINCT cp_all.player_id) AS player_count
        FROM campaigns c
        LEFT JOIN campaign_players cp_all
@@ -100,10 +104,7 @@ export class CampaignRepository extends BaseRepository {
             INNER JOIN players p_me ON p_me.id = cp_me.player_id
             WHERE cp_me.campaign_id = c.id
               AND cp_me.is_active = TRUE
-              AND (
-                p_me.user_id = ?
-                OR (? <> '' AND LOWER(p_me.email) = ?)
-              )
+              AND p_me.user_id = ?
           )
        GROUP BY
          c.id,
@@ -113,22 +114,23 @@ export class CampaignRepository extends BaseRepository {
          c.system_version,
          c.status,
          c.next_session_at,
-         c.created_at
+         c.created_at,
+         c.updated_at
        ORDER BY c.created_at DESC, c.id DESC`,
-      [userId, userId, normalizedEmail, normalizedEmail]
+      [userId, userId]
     );
 
     return rows.map((row) => this.mapRow(row));
   }
 
   /**
-   * Checks whether a user can read a campaign (DM owner or linked active PLAYER).
+   * Checks whether a user can read a campaign (DM owner or active PLAYER linked by user_id).
    */
   public async userHasAccess(
     campaignId: number,
     userId: number,
     role: UserRole,
-    userEmail = ''
+    _userEmail = ''
   ): Promise<boolean> {
     if (role === 'DM') {
       const rows = await this.db.query<RowDataPacket>(
@@ -138,7 +140,6 @@ export class CampaignRepository extends BaseRepository {
       return rows.length > 0;
     }
 
-    const normalizedEmail = userEmail.trim().toLowerCase();
     const rows = await this.db.query<RowDataPacket>(
       `SELECT c.id
        FROM campaigns c
@@ -151,14 +152,11 @@ export class CampaignRepository extends BaseRepository {
              INNER JOIN players p ON p.id = cp.player_id
              WHERE cp.campaign_id = c.id
                AND cp.is_active = TRUE
-               AND (
-                 p.user_id = ?
-                 OR (? <> '' AND LOWER(p.email) = ?)
-               )
+               AND p.user_id = ?
            )
          )
        LIMIT 1`,
-      [campaignId, userId, userId, normalizedEmail, normalizedEmail]
+      [campaignId, userId, userId]
     );
 
     return rows.length > 0;
@@ -175,6 +173,7 @@ export class CampaignRepository extends BaseRepository {
          c.status,
          c.next_session_at,
          c.created_at,
+         c.updated_at,
          COUNT(DISTINCT cp.player_id) AS player_count
        FROM campaigns c
        LEFT JOIN campaign_players cp
@@ -188,7 +187,8 @@ export class CampaignRepository extends BaseRepository {
          c.system_version,
          c.status,
          c.next_session_at,
-         c.created_at
+         c.created_at,
+         c.updated_at
        LIMIT 1`,
       [id]
     );

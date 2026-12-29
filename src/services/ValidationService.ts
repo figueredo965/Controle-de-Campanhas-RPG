@@ -41,6 +41,8 @@ const VALID_WHATSAPP_PROVIDERS: readonly WhatsAppProvider[] = [
 
 const VALID_AUDIO_CHANNELS: readonly AudioChannel[] = ['bgm', 'ambience', 'sfx'];
 const VALID_AUDIO_SOURCE_TYPES: readonly AudioSourceType[] = ['local', 'freesound'];
+const ALLOWED_LOCAL_AUDIO_EXTENSIONS = ['.mp3', '.ogg', '.wav', '.m4a'] as const;
+const ALLOWED_WHATSAPP_API_HOSTS = ['api.callmebot.com'] as const;
 const VALID_VTT_GRID_TYPES: readonly VttGridType[] = ['SQUARE', 'HEX', 'NONE'];
 const VALID_VTT_TOKEN_TYPES: readonly VttTokenType[] = ['CHARACTER', 'MONSTER', 'NPC', 'PROP'];
 const VALID_VTT_ASSET_CATEGORIES: readonly VttAssetCategory[] = ['maps', 'tokens'];
@@ -490,9 +492,21 @@ export class ValidationService {
         lower.startsWith('data:') ||
         lower.startsWith('vbscript:') ||
         lower.startsWith('http://') ||
-        lower.startsWith('https://')
+        lower.startsWith('https://') ||
+        lower.startsWith('file://')
       ) {
         throw new ValidationError('Caminho de áudio local inválido.');
+      }
+      if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(sourceUrl)) {
+        throw new ValidationError(
+          'Caminho de áudio local não pode conter travessia de diretório (..).'
+        );
+      }
+      const hasAllowedAudioExt = ALLOWED_LOCAL_AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+      if (!hasAllowedAudioExt) {
+        throw new ValidationError(
+          'Formato de áudio local inválido. Use .mp3, .ogg, .wav ou .m4a.'
+        );
       }
     }
 
@@ -807,6 +821,50 @@ export class ValidationService {
     return this.validateEnum(scope, VALID_API_RESET_SCOPES, 'Escopo de limpeza da API');
   }
 
+  public validateWhatsAppProvider(provider: unknown): WhatsAppProvider {
+    return this.validateEnum(provider, VALID_WHATSAPP_PROVIDERS, 'Provedor WhatsApp');
+  }
+
+  public validateWhatsAppApiUrl(rawUrl: unknown): string {
+    const cleanUrl = this.sanitizeText(rawUrl, 300, 'URL da API WhatsApp', true);
+    if (!cleanUrl) {
+      return '';
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(cleanUrl);
+    } catch {
+      throw new ValidationError('URL da API WhatsApp inválida.');
+    }
+
+    if (parsed.protocol !== 'https:') {
+      throw new ValidationError(
+        'URL da API WhatsApp deve utilizar exclusivamente o protocolo seguro https://.'
+      );
+    }
+
+    const hostname = parsed.hostname.toLowerCase();
+    if (this.isPrivateOrLoopbackHost(hostname)) {
+      throw new ValidationError(
+        'URL da API WhatsApp não pode apontar para endereços locais ou redes privadas.'
+      );
+    }
+
+    const isAllowedHost = (ALLOWED_WHATSAPP_API_HOSTS as readonly string[]).includes(hostname);
+    if (!isAllowedHost) {
+      throw new ValidationError(
+        `Host não autorizado para API WhatsApp (${hostname}). Permitido: ${ALLOWED_WHATSAPP_API_HOSTS.join(', ')}.`
+      );
+    }
+
+    return parsed.toString().replace(/\/+$/, '');
+  }
+
+  public validateCoinAmount(value: unknown, fieldName: string): number {
+    return this.validateIntRange(value, 0, 1_000_000_000, fieldName);
+  }
+
   public validateApiIntegrationsUpdateInput(input: unknown): ApiIntegrationsUpdateInput {
     this.assertObject(input, 'Configuração de integrações de API');
     const raw = input as Record<string, unknown>;
@@ -840,29 +898,11 @@ export class ValidationService {
       const waValidated: Partial<WhatsAppConfig> = {};
 
       if (rawWa.provider !== undefined) {
-        waValidated.provider = this.validateEnum(
-          rawWa.provider,
-          VALID_WHATSAPP_PROVIDERS,
-          'Provedor WhatsApp'
-        );
+        waValidated.provider = this.validateWhatsAppProvider(rawWa.provider);
       }
 
       if (rawWa.apiUrl !== undefined) {
-        const cleanUrl = this.sanitizeText(rawWa.apiUrl, 300, 'URL da API WhatsApp', true);
-        if (cleanUrl) {
-          let parsed: URL;
-          try {
-            parsed = new URL(cleanUrl);
-          } catch {
-            throw new ValidationError('URL da API WhatsApp deve ser uma URL válida (http/https).');
-          }
-          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-            throw new ValidationError('URL da API WhatsApp deve usar protocolo http ou https.');
-          }
-          waValidated.apiUrl = parsed.toString().replace(/\/+$/, '');
-        } else {
-          waValidated.apiUrl = '';
-        }
+        waValidated.apiUrl = this.validateWhatsAppApiUrl(rawWa.apiUrl);
       }
 
       if (Object.keys(waValidated).length > 0) {
@@ -871,6 +911,40 @@ export class ValidationService {
     }
 
     return validated;
+  }
+
+  private isPrivateOrLoopbackHost(hostname: string): boolean {
+    const clean = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (
+      clean === 'localhost' ||
+      clean === '::1' ||
+      clean === '0.0.0.0' ||
+      clean.endsWith('.local') ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe80:')
+    ) {
+      return true;
+    }
+
+    const ipv4Match = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+      if (a === 10 || a === 127 || a === 0) {
+        return true;
+      }
+      if (a === 172 && b >= 16 && b <= 31) {
+        return true;
+      }
+      if (a === 192 && b === 168) {
+        return true;
+      }
+      if (a === 169 && b === 254) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private validateOptionalVttAssetPath(value: unknown, fieldName: string): string | null {

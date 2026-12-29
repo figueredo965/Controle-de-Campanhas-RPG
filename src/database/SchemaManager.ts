@@ -15,6 +15,17 @@ export class SchemaManager {
 
   private static readonly TABLES: readonly TableDefinition[] = [
     {
+      name: 'schema_migrations',
+      ddl: `
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version VARCHAR(64) NOT NULL,
+          description VARCHAR(255) NOT NULL,
+          applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (version)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `,
+    },
+    {
       name: 'users',
       ddl: `
         CREATE TABLE IF NOT EXISTS users (
@@ -42,6 +53,7 @@ export class SchemaManager {
           status ENUM('PLANEJAMENTO', 'ATIVA', 'PAUSADA', 'CONCLUIDA') NOT NULL DEFAULT 'PLANEJAMENTO',
           next_session_at DATETIME NULL,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           INDEX idx_campaigns_user_id (user_id),
           INDEX idx_campaigns_status (status),
@@ -162,6 +174,7 @@ export class SchemaManager {
           reminder_sent BOOLEAN NOT NULL DEFAULT FALSE,
           created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
+          UNIQUE KEY uq_sessions_campaign_number (campaign_id, session_number),
           INDEX idx_sessions_campaign_id (campaign_id),
           INDEX idx_sessions_date (session_date),
           CONSTRAINT fk_sessions_campaign
@@ -276,8 +289,8 @@ export class SchemaManager {
           fog_data_json LONGTEXT NULL,
           drawings_json LONGTEXT NULL,
           is_active TINYINT(1) NOT NULL DEFAULT 0,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           INDEX idx_vtt_scenes_campaign_id (campaign_id),
           INDEX idx_vtt_scenes_active (campaign_id, is_active),
@@ -305,8 +318,8 @@ export class SchemaManager {
           is_hidden TINYINT(1) NOT NULL DEFAULT 0,
           hp_current INT NULL,
           hp_max INT NULL,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           PRIMARY KEY (id),
           INDEX idx_vtt_tokens_scene_id (scene_id),
           INDEX idx_vtt_tokens_type_ref (token_type, reference_id),
@@ -327,8 +340,8 @@ export class SchemaManager {
   }
 
   /**
-   * Creates all 12 relational tables in dependency order if they do not already exist,
-   * and applies idempotent column migrations for existing schemas.
+   * Creates all relational tables in dependency order if they do not already exist,
+   * and applies idempotent column/index migrations tracked in schema_migrations.
    */
   public async initializeSchema(): Promise<void> {
     for (const table of SchemaManager.TABLES) {
@@ -336,6 +349,82 @@ export class SchemaManager {
     }
     await this.ensureSessionStatusColumn();
     await this.ensurePlayerCallMeBotColumn();
+    await this.ensureCampaignUpdatedAtColumn();
+    await this.ensureSessionsUniqueCampaignNumber();
+  }
+
+  private async hasMigration(version: string): Promise<boolean> {
+    const rows = await this.db.query<RowDataPacket>(
+      `SELECT version FROM schema_migrations WHERE version = ? LIMIT 1`,
+      [version]
+    );
+    return rows.length > 0;
+  }
+
+  private async recordMigration(version: string, description: string): Promise<void> {
+    await this.db.execute(
+      `INSERT IGNORE INTO schema_migrations (version, description) VALUES (?, ?)`,
+      [version, description]
+    );
+  }
+
+  private async ensureCampaignUpdatedAtColumn(): Promise<void> {
+    const version = '001_campaigns_updated_at';
+    const columns = await this.db.query<RowDataPacket>(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'campaigns'
+         AND COLUMN_NAME = 'updated_at'
+       LIMIT 1`
+    );
+
+    if (columns.length === 0) {
+      await this.db.executeDDL(
+        `ALTER TABLE campaigns
+         ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+         AFTER created_at`
+      );
+    }
+    if (!(await this.hasMigration(version))) {
+      await this.recordMigration(version, 'Adiciona coluna updated_at na tabela campaigns');
+    }
+  }
+
+  private async ensureSessionsUniqueCampaignNumber(): Promise<void> {
+    const version = '002_sessions_unique_campaign_number';
+    const indexes = await this.db.query<RowDataPacket>(
+      `SELECT INDEX_NAME
+       FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'sessions'
+         AND INDEX_NAME = 'uq_sessions_campaign_number'
+       LIMIT 1`
+    );
+
+    if (indexes.length === 0) {
+      const duplicates = await this.db.query<RowDataPacket>(
+        `SELECT campaign_id, session_number, COUNT(*) AS cnt
+         FROM sessions
+         GROUP BY campaign_id, session_number
+         HAVING cnt > 1
+         LIMIT 1`
+      );
+      if (duplicates.length === 0) {
+        await this.db.executeDDL(
+          `ALTER TABLE sessions
+           ADD UNIQUE KEY uq_sessions_campaign_number (campaign_id, session_number)`
+        );
+      } else {
+        console.warn(
+          '[SchemaManager] Índice único uq_sessions_campaign_number ignorado: existem sessões duplicadas no banco.'
+        );
+        return;
+      }
+    }
+    if (!(await this.hasMigration(version))) {
+      await this.recordMigration(version, 'Garante unicidade (campaign_id, session_number) em sessions');
+    }
   }
 
   private async ensurePlayerCallMeBotColumn(): Promise<void> {

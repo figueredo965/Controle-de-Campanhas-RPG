@@ -120,4 +120,36 @@ export class NotificationLogRepository extends BaseRepository {
 
     return rows.map((row) => this.mapRow(row));
   }
+
+  /**
+   * Lists only notification logs belonging to the authenticated PLAYER user
+   * within a campaign (avoids exposing phone numbers/messages of other players).
+   */
+  public async findByCampaignForPlayerUser(
+    campaignId: number,
+    userId: number
+  ): Promise<NotificationLogDTO[]> {
+    const rows = await this.db.query<NotificationLogRow>(
+      `SELECT
+         nl.id,
+         nl.campaign_id,
+         nl.player_id,
+         p.name AS player_name,
+         nl.session_id,
+         nl.channel,
+         nl.recipient_phone,
+         nl.message,
+         nl.status,
+         nl.response_info,
+         nl.sent_at
+       FROM notification_logs nl
+       INNER JOIN players p ON p.id = nl.player_id
+       WHERE nl.campaign_id = ?
+         AND p.user_id = ?
+       ORDER BY nl.sent_at DESC, nl.id DESC`,
+      [campaignId, userId]
+    );
+
+    return rows.map((row) => this.mapRow(row));
+  }
 }

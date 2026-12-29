@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, protocol, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -32,11 +32,33 @@ export class MainApplication {
   private ipcController: IpcController | null = null;
   private dbConnection: DatabaseConnection | null = null;
 
+  private static schemeRegistered = false;
+
+  private static registerCustomSchemes(): void {
+    if (MainApplication.schemeRegistered) {
+      return;
+    }
+    MainApplication.schemeRegistered = true;
+    protocol.registerSchemesAsPrivileged([
+      {
+        scheme: 'vtt-asset',
+        privileges: {
+          standard: true,
+          secure: true,
+          supportFetchAPI: true,
+          corsEnabled: true
+        }
+      }
+    ]);
+  }
+
   public async bootstrap(): Promise<void> {
+    MainApplication.registerCustomSchemes();
     this.registerLifecycleEvents();
     await app.whenReady();
 
     try {
+      this.registerVttAssetProtocol();
       await this.initializeBackend();
       await this.createMainWindow();
     } catch (error) {
@@ -44,6 +66,61 @@ export class MainApplication {
       dialog.showErrorBox('Erro de Inicialização — Controle de Campanhas D&D', detail);
       app.quit();
     }
+  }
+
+  private registerVttAssetProtocol(): void {
+    const assetsRoot = path.resolve(app.getPath('userData'), 'vtt-assets');
+    const mimeByExt: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp'
+    };
+
+    protocol.handle('vtt-asset', async (request) => {
+      try {
+        const parsed = new URL(request.url);
+        const rawRelPath = decodeURIComponent(`${parsed.hostname}${parsed.pathname}`).replace(/^\/+/, '');
+        if (!rawRelPath || rawRelPath.includes('..') || rawRelPath.includes('\0')) {
+          return new Response('Forbidden', { status: 403 });
+        }
+
+        const candidatePath = path.resolve(assetsRoot, rawRelPath);
+        const ext = path.extname(candidatePath).toLowerCase();
+        const mimeType = mimeByExt[ext];
+        if (!mimeType) {
+          return new Response('Unsupported Media Type', { status: 415 });
+        }
+
+        if (!fs.existsSync(assetsRoot) || !fs.existsSync(candidatePath)) {
+          return new Response('Not Found', { status: 404 });
+        }
+
+        const realRoot = await fs.promises.realpath(assetsRoot);
+        const realTarget = await fs.promises.realpath(candidatePath);
+        const normRoot =
+          process.platform === 'win32'
+            ? `${realRoot.toLowerCase()}${path.sep}`
+            : `${realRoot}${path.sep}`;
+        const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+
+        if (!normTarget.startsWith(normRoot)) {
+          return new Response('Forbidden', { status: 403 });
+        }
+
+        const buffer = await fs.promises.readFile(realTarget);
+        return new Response(new Uint8Array(buffer), {
+          status: 200,
+          headers: {
+            'Content-Type': mimeType,
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff'
+          }
+        });
+      } catch {
+        return new Response('Bad Request', { status: 400 });
+      }
+    });
   }
 
   private registerLifecycleEvents(): void {
@@ -105,7 +182,9 @@ export class MainApplication {
     });
     const resolvedSecrets = apiConfigService.loadEffectiveSecrets();
 
-    const dndRulesApiService = new DndRulesApiService();
+    const dndRulesApiService = new DndRulesApiService({
+      cacheFilePath: path.join(app.getPath('userData'), 'srd-cache.json')
+    });
     const translationApiService = new TranslationApiService({
       contactEmail: resolvedSecrets.translationContactEmail || undefined
     });
@@ -118,6 +197,7 @@ export class MainApplication {
       resolvedSecrets.freesoundApiKey || process.env.FREESOUND_API_KEY
     );
 
+    const allowedEntryFilePath = path.resolve(__dirname, '../renderer/index.html');
     this.ipcController = new IpcController({
       authService,
       validationService,
@@ -134,7 +214,8 @@ export class MainApplication {
       translationApiService,
       whatsAppNotificationService,
       utilityApiService,
-      freesoundApiService
+      freesoundApiService,
+      allowedEntryFilePath
     });
 
     this.ipcController.registerHandlers();

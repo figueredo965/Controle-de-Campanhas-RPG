@@ -26,6 +26,13 @@ const DND_5E_XP_THRESHOLDS: readonly number[] = [
   355000  // Nível 20
 ];
 
+export interface XpProgressInfo {
+  currentFloorXp: number;
+  nextLevelXp: number | null;
+  percent: number;
+  remainingXp: number;
+}
+
 /**
  * Regras matemáticas e utilitárias de D&D 5e compartilhadas entre Main e Renderer.
  */
@@ -56,10 +63,29 @@ export class DndRulesHelper {
   }
 
   public static getNextLevelXp(level: number): number | null {
-    if (level >= 20) {
+    const safeLevel = Math.max(1, Math.min(20, Math.floor(level)));
+    if (safeLevel >= 20) {
       return null;
     }
-    return DND_5E_XP_THRESHOLDS[Math.max(1, level)];
+    return DND_5E_XP_THRESHOLDS[safeLevel];
+  }
+
+  public static getXpProgress(xp: number, level: number): XpProgressInfo {
+    const safeLevel = Math.max(1, Math.min(20, Math.floor(level)));
+    const safeXp = Math.max(0, Math.floor(xp));
+    const currentFloorXp = DND_5E_XP_THRESHOLDS[safeLevel - 1] ?? 0;
+    const nextLevelXp = this.getNextLevelXp(safeLevel);
+
+    if (nextLevelXp === null) {
+      return { currentFloorXp, nextLevelXp: null, percent: 100, remainingXp: 0 };
+    }
+
+    const span = Math.max(1, nextLevelXp - currentFloorXp);
+    const gained = Math.max(0, safeXp - currentFloorXp);
+    const percent = Math.min(100, Math.max(0, Math.round((gained / span) * 100)));
+    const remainingXp = Math.max(0, nextLevelXp - safeXp);
+
+    return { currentFloorXp, nextLevelXp, percent, remainingXp };
   }
 
   /**

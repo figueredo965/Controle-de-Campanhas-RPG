@@ -2,7 +2,13 @@ export type UserRole = 'DM' | 'PLAYER';
 export type CampaignStatus = 'PLANEJAMENTO' | 'ATIVA' | 'PAUSADA' | 'CONCLUIDA';
 export type SessionStatus = 'AGENDADA' | 'CONCLUIDA';
 export type EntityType = 'MONSTER' | 'NPC';
-export type DndSearchCategory = 'monsters' | 'spells' | 'equipment';
+export type DndSearchCategory =
+  | 'monsters'
+  | 'spells'
+  | 'equipment'
+  | 'races'
+  | 'classes'
+  | 'features';
 export type WhatsAppProvider = 'callmebot' | 'link_only';
 
 export interface IpcResult<T = void> {
@@ -46,6 +52,7 @@ export interface CampaignDTO {
   nextSessionAt: string | null;
   playerCount?: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CampaignInput {
@@ -62,6 +69,7 @@ export interface PlayerDTO {
   name: string;
   whatsappPhone: string;
   callmebotApiKey?: string | null;
+  hasCallMeBotKey?: boolean;
   email: string;
   notes: string;
   createdAt: string;
@@ -82,6 +90,7 @@ export interface CampaignPlayerDTO {
   playerName: string;
   whatsappPhone: string;
   callmebotApiKey?: string | null;
+  hasCallMeBotKey?: boolean;
   email: string;
   isActive: boolean;
   joinedAt: string;

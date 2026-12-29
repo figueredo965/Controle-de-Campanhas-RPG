@@ -1,3 +1,9 @@
+import type { XpProgressInfo } from '../../shared/DndRulesHelper';
+
+/**
+ * Tabela espelhada de `src/shared/DndRulesHelper.ts` para manter o Renderer em ESM puro
+ * (Regra 3: apenas `import type` de `src/shared/` no Renderer).
+ */
 const XP_THRESHOLDS: readonly number[] = [
   0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
   85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000
@@ -24,12 +30,7 @@ export interface DiceRollResult {
   timestamp: string;
 }
 
-export interface XpProgressInfo {
-  currentFloorXp: number;
-  nextLevelXp: number | null;
-  percent: number;
-  remainingXp: number;
-}
+export type { XpProgressInfo };
 
 /**
  * Utilitários DOM seguros contra XSS (exclusivamente textContent e criação programática)

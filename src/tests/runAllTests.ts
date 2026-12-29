@@ -18,11 +18,14 @@ import {
 } from '../models/DomainModels';
 import { ApiConfigService, SecretCryptoAdapter } from '../services/ApiConfigService';
 import { AuthError, AuthService, CreateUserAuthInput, IUserAuthRepository, UserAuthRecord } from '../services/AuthService';
+import { DndRulesApiService } from '../services/DndRulesApiService';
 import { FreesoundApiService } from '../services/FreesoundApiService';
 import { ValidationError, ValidationService } from '../services/ValidationService';
 import { WhatsAppNotificationService } from '../services/WhatsAppNotificationService';
 import { DndRulesHelper } from '../shared/DndRulesHelper';
-import { UserDTO } from '../shared/types';
+import { IPC_CHANNELS } from '../shared/ipcChannels';
+import { IpcResult, UserDTO } from '../shared/types';
+import { pathToFileURL } from 'url';
 
 class InMemoryUserRepo implements IUserAuthRepository {
   private readonly records: UserAuthRecord[] = [];
@@ -91,7 +94,13 @@ function testDnd5eRules(): void {
   assert.strictEqual(DndRulesHelper.getLevelFromXp(6500), 5);
   assert.strictEqual(DndRulesHelper.getLevelFromXp(355000), 20);
   assert.strictEqual(DndRulesHelper.getNextLevelXp(1), 300);
+  assert.strictEqual(DndRulesHelper.getNextLevelXp(1.9), 300);
   assert.strictEqual(DndRulesHelper.getNextLevelXp(20), null);
+  const xpProgress = DndRulesHelper.getXpProgress(600, 2);
+  assert.strictEqual(xpProgress.currentFloorXp, 300);
+  assert.strictEqual(xpProgress.nextLevelXp, 900);
+  assert.strictEqual(xpProgress.percent, 50);
+  assert.strictEqual(xpProgress.remainingXp, 300);
 
   // Conversor de moedas (1 PP = 10 GP, 1 GP = 2 EP = 10 SP = 100 CP)
   const coins = DndRulesHelper.convertCoins(1, 5, 2, 10, 25);
@@ -433,6 +442,44 @@ function testValidationSecurity(): void {
     () =>
       validator.validateCampaignAudioTrackInput({
         campaignId: 1,
+        title: 'Path Traversal Audio',
+        channel: 'sfx',
+        sourceType: 'local',
+        sourceUrl: '..\\..\\Windows\\System32\\evil.mp3'
+      }),
+    ValidationError
+  );
+
+  assert.throws(
+    () =>
+      validator.validateCampaignAudioTrackInput({
+        campaignId: 1,
+        title: 'Extensão Inválida Audio',
+        channel: 'sfx',
+        sourceType: 'local',
+        sourceUrl: 'C:\\Audios\\malware.exe'
+      }),
+    ValidationError
+  );
+
+  assert.throws(() => validator.validateCoinAmount(-1, 'GP'), ValidationError);
+  assert.throws(() => validator.validateCoinAmount(1.5, 'GP'), ValidationError);
+  assert.throws(() => validator.validateCoinAmount('10' as unknown as number, 'GP'), ValidationError);
+  assert.strictEqual(validator.validateCoinAmount(25, 'GP'), 25);
+
+  assert.throws(() => validator.validateWhatsAppApiUrl('http://api.callmebot.com/whatsapp.php'), ValidationError);
+  assert.throws(() => validator.validateWhatsAppApiUrl('https://127.0.0.1/whatsapp.php'), ValidationError);
+  assert.throws(() => validator.validateWhatsAppApiUrl('https://192.168.0.10/whatsapp.php'), ValidationError);
+  assert.throws(() => validator.validateWhatsAppApiUrl('https://evil.example.com/hook'), ValidationError);
+  assert.strictEqual(
+    validator.validateWhatsAppApiUrl('https://api.callmebot.com/whatsapp.php/'),
+    'https://api.callmebot.com/whatsapp.php'
+  );
+
+  assert.throws(
+    () =>
+      validator.validateCampaignAudioTrackInput({
+        campaignId: 1,
         title: 'Volume Alto',
         channel: 'bgm',
         sourceType: 'local',
@@ -703,6 +750,36 @@ function testApiConfigSecurity(): void {
     const afterResetAll = reloaded.resetConfig('all');
     assert.strictEqual(afterResetAll.whatsapp.source, 'none');
     assert.strictEqual(afterResetAll.translation.source, 'none');
+
+    // Recusa gravação em texto claro quando safeStorage estiver indisponível
+    const insecureService = new ApiConfigService({
+      storageFilePath: path.join(tmpDir, 'insecure-api-credentials.json'),
+      cryptoAdapter: {
+        isAvailable: () => false,
+        encrypt: (p) => p,
+        decrypt: (c) => c
+      }
+    });
+    assert.throws(
+      () => insecureService.saveConfig({ freesoundApiKey: 'should_never_be_plaintext' }),
+      /safeStorage/
+    );
+
+    // Ignora segredos legados gravados com encrypted: false
+    const legacyPath = path.join(tmpDir, 'legacy-plaintext.json');
+    fs.writeFileSync(
+      legacyPath,
+      JSON.stringify({
+        version: 1,
+        freesoundApiKey: {
+          encrypted: false,
+          value: Buffer.from('legacy_plain_key_1234', 'utf8').toString('base64')
+        }
+      }),
+      'utf8'
+    );
+    const legacyReloaded = new ApiConfigService({ storageFilePath: legacyPath, cryptoAdapter: fakeCrypto });
+    assert.strictEqual(legacyReloaded.loadEffectiveSecrets().freesoundApiKey, 'env_fallback_9999');
   } finally {
     if (prevFsEnv === undefined) {
       delete process.env.FREESOUND_API_KEY;
@@ -762,6 +839,262 @@ function testBuildArtifactsPresence(): void {
   console.log('[TEST OK] Artefatos compilados Main (CommonJS) + Renderer (ESM + HTML/CSS)');
 }
 
+async function testAuthRateLimitAndExpiration(): Promise<void> {
+  const repo = new InMemoryUserRepo();
+  const auth = new AuthService(repo, new ValidationService(), {
+    maxFailedAttempts: 3,
+    attemptWindowMs: 5000,
+    lockoutDurationMs: 5000,
+    sessionTtlMs: 30
+  });
+
+  await auth.register({
+    username: 'locktest',
+    email: 'lock@teste.com',
+    password: 'StrongPassword1',
+    role: 'PLAYER'
+  });
+
+  // Token mismatch seguro e expiração de sessão
+  assert.strictEqual(auth.getCurrentUser('a'.repeat(64)), null);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.strictEqual(auth.getCurrentUser(), null);
+  assert.throws(() => auth.requireAuthenticatedUser(), AuthError);
+
+  // Rate limit após 3 falhas consecutivas
+  await assert.rejects(() => auth.login({ identifier: 'lock@teste.com', password: 'wrong' }), AuthError);
+  await assert.rejects(() => auth.login({ identifier: 'lock@teste.com', password: 'wrong' }), AuthError);
+  await assert.rejects(() => auth.login({ identifier: 'lock@teste.com', password: 'wrong' }), AuthError);
+  await assert.rejects(
+    () => auth.login({ identifier: 'lock@teste.com', password: 'StrongPassword1' }),
+    /Muitas tentativas/
+  );
+
+  console.log('[TEST OK] AuthService (rate limit/lockout, TTL de sessão e comparação em tempo constante)');
+}
+
+async function testSrdOfflineCache(): Promise<void> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-srd-cache-'));
+  const cacheFilePath = path.join(tmpDir, 'srd-cache.json');
+  const origFetch = globalThis.fetch;
+
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/races')) {
+        return new Response(
+          JSON.stringify({
+            count: 1,
+            results: [{ index: 'elf', name: 'Elf', url: '/api/2014/races/elf' }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/races/elf')) {
+        return new Response(
+          JSON.stringify({ index: 'elf', name: 'Elf', size: 'Medium', speed: 30 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    const onlineService = new DndRulesApiService({ cacheFilePath, cacheTtlMs: 5 });
+    const results = await onlineService.search('races', 'elf');
+    assert.strictEqual(results.length, 1);
+    assert.strictEqual(results[0].name, 'Elf');
+    assert(results[0].summary.includes('Raça'), 'Resumo de raça esperado.');
+    assert(fs.existsSync(cacheFilePath), 'Arquivo de cache offline SRD deve ser criado.');
+
+    // Aguarda expirar TTL e simula modo totalmente offline
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    globalThis.fetch = (async () => {
+      throw new Error('Sem conexão com a internet');
+    }) as typeof fetch;
+
+    const offlineService = new DndRulesApiService({ cacheFilePath, cacheTtlMs: 5 });
+    const offlineResults = await offlineService.search('races', 'elf');
+    assert.strictEqual(offlineResults.length, 1);
+    assert.strictEqual(offlineResults[0].index, 'elf');
+    assert.strictEqual(offlineResults[0].name, 'Elf');
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log('[TEST OK] DndRulesApiService (novas categorias races/classes/features e fallback offline)');
+}
+
+async function testIpcControllerSecurity(): Promise<void> {
+  // Stub leve de 'electron' no cache do Module para testar IpcController real fora do processo Electron
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const Module = require('module') as {
+    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
+  };
+  const originalLoad = Module._load;
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<IpcResult<unknown>>>();
+  const fakeEntryPath = path.resolve(__dirname, '../renderer/index.html');
+  const fakeFrameUrl = pathToFileURL(fakeEntryPath).toString();
+
+  Module._load = function patchedLoad(request: string, parent: unknown, isMain: boolean): unknown {
+    if (request === 'electron') {
+      return {
+        app: { getPath: () => os.tmpdir() },
+        BrowserWindow: { getFocusedWindow: () => null },
+        dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+        shell: { openExternal: async () => undefined },
+        ipcMain: {
+          handle: (
+            channel: string,
+            fn: (event: unknown, ...args: unknown[]) => Promise<IpcResult<unknown>>
+          ) => {
+            handlers.set(channel, fn);
+          },
+          removeHandler: (channel: string) => {
+            handlers.delete(channel);
+          }
+        }
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { IpcController } = require('../main/IpcController') as typeof import('../main/IpcController');
+    const userRepo = new InMemoryUserRepo();
+    const authService = new AuthService(userRepo);
+    const playerSession = await authService.register({
+      username: 'jogador1',
+      email: 'jogador1@mesa.rpg',
+      password: 'PlayerPassword1',
+      role: 'PLAYER'
+    });
+
+    let dmLogsCalled = false;
+    let playerLogsCalled = false;
+
+    const controller = new IpcController({
+      authService,
+      validationService: new ValidationService(),
+      apiConfigService: new ApiConfigService({
+        storageFilePath: path.join(os.tmpdir(), 'ipc-test-cfg-nonexistent.json')
+      }),
+      campaignRepository: {
+        findById: async () => ({
+          id: 1,
+          userId: 99,
+          name: 'Mesa',
+          description: '',
+          systemVersion: 'D&D 5e',
+          status: 'ATIVA',
+          nextSessionAt: null,
+          createdAt: new Date().toISOString()
+        }),
+        userHasAccess: async () => true
+      } as never,
+      playerRepository: {
+        listByCampaign: async () => [
+          {
+            id: 1,
+            campaignId: 1,
+            playerId: 10,
+            playerName: 'Outro Jogador',
+            whatsappPhone: '+5511999990000',
+            callmebotApiKey: 'SECRET_BOT_KEY_999',
+            hasCallMeBotKey: true,
+            email: 'outro@mesa.rpg',
+            isActive: true,
+            joinedAt: new Date().toISOString()
+          }
+        ]
+      } as never,
+      characterRepository: {} as never,
+      sessionRepository: {} as never,
+      monsterNpcRepository: {} as never,
+      notificationLogRepository: {
+        findByCampaign: async () => {
+          dmLogsCalled = true;
+          return [];
+        },
+        findByCampaignForPlayerUser: async () => {
+          playerLogsCalled = true;
+          return [];
+        }
+      } as never,
+      campaignAudioRepository: {} as never,
+      vttRepository: {} as never,
+      dndRulesApiService: new DndRulesApiService(),
+      translationApiService: {} as never,
+      whatsAppNotificationService: new WhatsAppNotificationService({ batchDelayMs: 0 }),
+      utilityApiService: {
+        convertCurrency: (pp: number, gp: number, ep: number, sp: number, cp: number) =>
+          DndRulesHelper.convertCoins(pp, gp, ep, sp, cp)
+      } as never,
+      freesoundApiService: new FreesoundApiService(''),
+      allowedEntryFilePath: fakeEntryPath
+    });
+
+    controller.registerHandlers();
+    const validEvent = { senderFrame: { url: fakeFrameUrl } };
+    const forgedEvent = { senderFrame: { url: 'https://attacker.example/evil.html' } };
+
+    // 1. Bloqueio de origem IPC forjada
+    const forgedRes = await handlers.get(IPC_CHANNELS.AUTH_CURRENT_USER)!(forgedEvent);
+    assert.strictEqual(forgedRes.success, false);
+    assert(forgedRes.error?.includes('não autorizada'));
+
+    // 2. PLAYER não acessa rotas restritas ao DM
+    const dmBlocked = await handlers.get(IPC_CHANNELS.API_CONFIG_GET)!(validEvent);
+    assert.strictEqual(dmBlocked.success, false);
+    assert(dmBlocked.error?.includes('Mestre'));
+
+    // 3. PLAYER não recebe callmebotApiKey de colegas
+    const playersRes = await handlers.get(IPC_CHANNELS.CAMPAIGN_PLAYERS_LIST)!(validEvent, 1);
+    assert.strictEqual(playersRes.success, true);
+    const firstPlayer = (playersRes.data as Array<Record<string, unknown>>)[0];
+    assert.strictEqual(firstPlayer.callmebotApiKey, undefined);
+    assert.strictEqual(firstPlayer.hasCallMeBotKey, true);
+
+    // 4. PLAYER consulta apenas próprios logs de WhatsApp
+    const logsRes = await handlers.get(IPC_CHANNELS.API_WHATSAPP_LOGS)!(validEvent, 1);
+    assert.strictEqual(logsRes.success, true);
+    assert.strictEqual(playerLogsCalled, true);
+    assert.strictEqual(dmLogsCalled, false);
+
+    // 5. Validação numérica em API_UTILITY_COINS
+    const badCoins = await handlers.get(IPC_CHANNELS.API_UTILITY_COINS)!(
+      validEvent,
+      0,
+      '10' as unknown as number,
+      0,
+      0,
+      0
+    );
+    assert.strictEqual(badCoins.success, false);
+
+    // 6. DM bloqueado contra SSRF em API_WHATSAPP_SET_CONFIG
+    assert(playerSession.token.length === 64);
+    await authService.register({
+      username: 'mestre1',
+      email: 'mestre1@mesa.rpg',
+      password: 'DmPassword123',
+      role: 'DM'
+    });
+    const ssrfRes = await handlers.get(IPC_CHANNELS.API_WHATSAPP_SET_CONFIG)!(validEvent, {
+      provider: 'callmebot',
+      apiUrl: 'https://127.0.0.1/steal'
+    });
+    assert.strictEqual(ssrfRes.success, false);
+
+    controller.disposeHandlers();
+  } finally {
+    Module._load = originalLoad;
+  }
+
+  console.log('[TEST OK] IpcController (senderFrame, RBAC DM/PLAYER, redacao callmebotApiKey, logs e anti-SSRF)');
+}
+
 async function testDatabaseConnectivity(): Promise<void> {
   const db = DatabaseConnection.getInstance();
   try {
@@ -811,19 +1144,26 @@ async function testDatabaseConnectivity(): Promise<void> {
       'Coluna callmebot_apikey ausente na tabela players no MySQL.'
     );
 
-    console.log('[TEST OK] Conexão MySQL remoto, 12 tabelas relacionais, sessions.status e schema VTT');
+    const campaignCols = await db.query<RowDataPacket>('SHOW COLUMNS FROM campaigns');
+    const campaignColNames = campaignCols.map((c) => String(c.Field));
+    assert(campaignColNames.includes('updated_at'), 'Coluna updated_at ausente em campaigns.');
+
+    console.log('[TEST OK] Conexão MySQL remoto, 13 tabelas (incl. schema_migrations), campaigns.updated_at e schema VTT');
   } finally {
     await db.close();
   }
 }
 
 async function runAll(): Promise<void> {
-  console.log('=== Executando Suíte Completa de Testes (Sprint 4) ===');
+  console.log('=== Executando Suíte Completa de Testes (Sprint 1 — Especificação) ===');
   testDnd5eRules();
   testDomainModels();
   testValidationSecurity();
   await testAuthAndWhatsAppSecurity();
+  await testAuthRateLimitAndExpiration();
   testApiConfigSecurity();
+  await testSrdOfflineCache();
+  await testIpcControllerSecurity();
   testBuildArtifactsPresence();
   await testDatabaseConnectivity();
   console.log('=== TODOS OS TESTES PASSARAM COM SUCESSO! ===');

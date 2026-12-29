@@ -159,10 +159,18 @@ export class ToolsView {
     // Resultado em destaque e histórico
     const latest = this.rollHistory[0];
     if (latest) {
-      const isCrit =
-        latest.primary.isNatural20 || (latest.secondary?.isNatural20 && latest.mode === 'ADVANTAGE');
-      const isFumble =
-        latest.primary.isNatural1 || (latest.secondary?.isNatural1 && latest.mode === 'DISADVANTAGE');
+      const chosenRoll =
+        latest.mode === 'ADVANTAGE' && latest.secondary
+          ? latest.secondary.total > latest.primary.total
+            ? latest.secondary
+            : latest.primary
+          : latest.mode === 'DISADVANTAGE' && latest.secondary
+            ? latest.secondary.total < latest.primary.total
+              ? latest.secondary
+              : latest.primary
+            : latest.primary;
+      const isCrit = chosenRoll.isNatural20;
+      const isFumble = chosenRoll.isNatural1;
 
       const totalClass = isCrit
         ? 'vtt-dice-total is-crit'

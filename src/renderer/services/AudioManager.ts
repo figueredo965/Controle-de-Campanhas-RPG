@@ -28,6 +28,7 @@ interface ActiveChannelSlot {
   baseVolume: number;
   howl: HowlInstance;
   fadeTimerId: number | null;
+  loading: boolean;
 }
 
 interface ActiveSfxSlot {
@@ -56,7 +57,7 @@ export class AudioManager {
   private bgmSlot: ActiveChannelSlot | null = null;
   private ambienceSlot: ActiveChannelSlot | null = null;
   private readonly activeSfx = new Set<ActiveSfxSlot>();
-  private readonly retiringHowls = new Set<HowlInstance>();
+  private readonly retiringSlots = new Set<ActiveChannelSlot>();
   private readonly listeners = new Set<AudioStateListener>();
   private lastError: string | null = null;
 
@@ -288,14 +289,9 @@ export class AudioManager {
     this.disposeSlot(this.ambienceSlot);
     this.ambienceSlot = null;
 
-    for (const retiring of Array.from(this.retiringHowls)) {
-      this.retiringHowls.delete(retiring);
-      try {
-        retiring.stop();
-        retiring.unload();
-      } catch {
-        // Ignora erro de limpeza
-      }
+    for (const retiring of Array.from(this.retiringSlots)) {
+      this.retiringSlots.delete(retiring);
+      this.disposeSlot(retiring);
     }
 
     for (const sfx of Array.from(this.activeSfx)) {
@@ -343,7 +339,8 @@ export class AudioManager {
       sourceUrl: normalizedSrc,
       baseVolume,
       howl: null as unknown as HowlInstance,
-      fadeTimerId: null
+      fadeTimerId: null,
+      loading: true
     };
 
     const howl = new HowlCtor({
@@ -352,19 +349,28 @@ export class AudioManager {
       loop: true,
       volume: safeFadeMs > 0 ? 0 : targetVolume,
       onplay: () => {
+        newSlot.loading = false;
         if (safeFadeMs > 0) {
           const latestTarget = this.clampVolume(newSlot.baseVolume * this.channelVolumes[channel]);
           howl.fade(0, latestTarget, safeFadeMs);
         }
         this.notifyStateChange();
       },
-      onpause: () => this.notifyStateChange(),
-      onstop: () => this.notifyStateChange(),
+      onpause: () => {
+        newSlot.loading = false;
+        this.notifyStateChange();
+      },
+      onstop: () => {
+        newSlot.loading = false;
+        this.notifyStateChange();
+      },
       onloaderror: (_soundId, err) => {
+        newSlot.loading = false;
         this.lastError = this.formatLoadError(channel.toUpperCase(), err);
         this.clearIfCurrentSlot(channel, newSlot);
       },
       onplayerror: (_soundId, err) => {
+        newSlot.loading = false;
         this.lastError = this.formatLoadError(channel.toUpperCase(), err);
         this.clearIfCurrentSlot(channel, newSlot);
       }
@@ -403,20 +409,16 @@ export class AudioManager {
     }
 
     const currentVolume = Number(slot.howl.volume() ?? 0);
-    this.retiringHowls.add(slot.howl);
+    this.retiringSlots.add(slot);
     slot.howl.fade(currentVolume, 0, fadeMs);
 
-    window.setTimeout(() => {
-      if (!this.retiringHowls.has(slot.howl)) {
+    slot.fadeTimerId = window.setTimeout(() => {
+      slot.fadeTimerId = null;
+      if (!this.retiringSlots.has(slot)) {
         return;
       }
-      this.retiringHowls.delete(slot.howl);
-      try {
-        slot.howl.stop();
-        slot.howl.unload();
-      } catch {
-        // Ignora erro de limpeza
-      }
+      this.retiringSlots.delete(slot);
+      this.disposeSlot(slot);
     }, fadeMs + 60);
   }
 
@@ -457,7 +459,7 @@ export class AudioManager {
       title: slot.title,
       sourceUrl: slot.sourceUrl,
       playing,
-      paused: !playing
+      paused: !playing && !slot.loading
     };
   }
 
